@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Paste text</title>
+  <style>
+    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #f4f6f8; }
+    main { padding: 12px; display: flex; gap: 8px; align-items: center; }
+    input { flex: 1; padding: 6px 8px; font: inherit; }
+    button { padding: 6px 10px; }
+  </style>
+</head>
+<body>
+  <main>
+    <input id="text" type="text" placeholder="Text to paste" autofocus />
+    <button id="ok">OK</button>
+  </main>
+  <script>
+    const field = document.getElementById('text')
+    function submit() { window.shortcuts.submitPrompt(field.value) }
+    document.getElementById('ok').onclick = submit
+    field.addEventListener('keydown', event => {
+      if (event.key === 'Enter') event.preventDefault()
+      if (event.key === 'Escape') window.shortcuts.cancelPrompt()
+    })
+    field.addEventListener('keyup', event => {
+      if (event.key === 'Enter') submit()
+    })
+    function reset(meta) {
+      field.value = ''
+      field.placeholder = meta?.placeholder || 'Text to paste'
+      field.focus()
+    }
+    window.shortcuts.onPromptReset(reset)
+    reset()
+  </script>
+</body>
+</html>

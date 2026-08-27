@@ -1,0 +1,66 @@
+{
+  "name": "shortcut-buttons-tray",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Always-on-top Windows shortcut buttons that send keys to the focused app.",
+  "main": "src/main/main.js",
+  "scripts": {
+    "dev": "electron .",
+    "start": "electron .",
+    "test": "node --test",
+    "build": "npm test && node scripts/validate-package.js",
+    "package": "npm run build && electron-builder --win --dir",
+    "dist": "npm run build && electron-builder --win nsis",
+    "release": "npm run build && electron-builder --win nsis --publish always"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ktapakorn/shortcut-buttons-tray.git"
+  },
+  "build": {
+    "appId": "com.rcwos.shortcut-buttons",
+    "productName": "RCW Shortcut Buttons",
+    "publish": {
+      "provider": "github",
+      "owner": "ktapakorn",
+      "repo": "shortcut-buttons-tray"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "scripts/**/*",
+      "package.json",
+      "README.md"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts/send-input.ps1",
+        "to": "scripts/send-input.ps1"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "dir"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createStartMenuShortcut": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "RCW Shortcut Buttons",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": true
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  }
+}

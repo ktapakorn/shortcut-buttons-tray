@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Shortcut Buttons</title>
+  <style>
+    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #f4f6f8; color: #111827; }
+    main { padding: 16px; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+    .card { background: #fff; border: 1px solid #d1d5db; border-radius: 8px; padding: 10px; margin-bottom: 8px; }
+    input[type="text"] { width: 160px; }
+    input[type="number"] { width: 56px; }
+    input[type="color"] { width: 36px; height: 28px; padding: 0; border: 0; background: none; }
+    .seq { color: #4b5563; font-size: 12px; }
+    .err { color: #b91c1c; min-height: 1.2em; }
+    button { padding: 4px 8px; }
+    .step { display: flex; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Buttons</h1>
+    <div id="list"></div>
+    <div class="row">
+      <button id="add">Add button</button>
+      <label><input id="lock" type="checkbox" /> Lock position</label>
+      <label><input id="arrange" type="checkbox" /> Arrange buttons</label>
+      <label><input id="startup" type="checkbox" /> Start with Windows</label>
+    </div>
+    <div class="row">
+      <span>Layout</span>
+      <label><input id="layout-2x2" name="layout" type="radio" value="2x2" /> 2 rows</label>
+      <label><input id="layout-1x4" name="layout" type="radio" value="1x4" /> 1 row</label>
+    </div>
+    <p class="err" id="err"></p>
+  </main>
+  <script>
+    let state = null
+    let rec = null
+
+    const CODE = {
+      ControlLeft: 'Ctrl', ControlRight: 'Ctrl',
+      ShiftLeft: 'Shift', ShiftRight: 'Shift',
+      AltLeft: 'Alt', AltRight: 'Alt',
+      MetaLeft: 'Win', MetaRight: 'Win',
+      Space: 'Space', Enter: 'Enter', Tab: 'Tab',
+      Backspace: 'Backspace', Escape: 'Escape',
+      Delete: 'Delete', Insert: 'Insert',
+      ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down',
+      Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+    }
+
+    function keyName(event) {
+      if (CODE[event.code]) return CODE[event.code]
+      const key = event.code
+      if (key.startsWith('Key') && key.length === 4) return key.slice(3)
+      if (key.startsWith('Digit') && key.length === 6) return key.slice(5)
+      if (/^F([1-9]|1[0-2])$/.test(key)) return key
+      return null
+    }
+
+    function seqText(hold, tap) {
+      const left = (hold || []).join('+')
+      const right = (tap || []).join(', ')
+      return left ? `${left} + ${right}` : right
+    }
+
+    function recLabel(actionIndex, stepIndex) {
+      if (!rec || rec.index !== actionIndex || rec.step !== stepIndex) return null
+      return rec.mode === 'seq' ? 'Recording tap… ' : 'Recording hold… '
+    }
+
+    function stepText(step, actionIndex, stepIndex) {
+      const prefix = recLabel(actionIndex, stepIndex)
+      if (prefix) return prefix + seqText(rec.draft.hold, rec.draft.tap)
+      if (step.type === 'pasteInput') {
+        if (step.prefix || step.digits) {
+          const parts = []
+          if (step.prefix) parts.push(step.prefix)
+          parts.push(`${step.digits || 6} digits`)
+          return `Paste ${parts.join(' + ')}`
+        }
+        return 'Paste input text'
+      }
+      if (step.type === 'typeYear') return `Type year ${step.offset}`
+      if (step.type === 'wait') return `Wait ${step.ms}ms`
+      return seqText(step.hold, step.tap)
+    }
+
+    function showError(message) {
+      document.getElementById('err').textContent = message || ''
+    }
+
+    function asMacro(action) {
+      if (action.kind === 'macro') return action
+      action.kind = 'macro'
+      action.steps = [{ type: 'keys', hold: action.hold || [], tap: action.tap || [] }]
+      delete action.hold
+      delete action.tap
+      return action
+    }
+
+    function cloneActions() {
+      return state.actions.map(action => ({
+        ...action,
+        hold: action.hold ? [...action.hold] : undefined,
+        tap: action.tap ? [...action.tap] : undefined,
+        steps: action.steps ? action.steps.map(step => ({ ...step, hold: step.hold && [...step.hold], tap: step.tap && [...step.tap] })) : undefined,
+      }))
+    }
+
+    async function save(actions) {
+      try {
+        state = await window.shortcuts.saveActions(actions)
+        showError('')
+        render()
+      } catch (error) {
+        showError(error.message)
+      }
+    }
+
+    function render() {
+      const list = document.getElementById('list')
+      list.innerHTML = ''
+      document.getElementById('add').disabled = state.actions.length >= 8
+      document.getElementById('lock').checked = state.panel.locked
+      document.getElementById('arrange').checked = state.panel.arranging
+      document.getElementById('arrange').disabled = state.panel.locked
+      document.getElementById('startup').checked = state.startWithWindows
+      document.getElementById('layout-2x2').checked = state.panel.layout !== '1x4'
+      document.getElementById('layout-1x4').checked = state.panel.layout === '1x4'
+      state.actions.forEach((action, index) => {
+        const card = document.createElement('div')
+        card.className = 'card'
+        const recording = rec && rec.index === index && rec.step == null
+        let body = `
+          <div class="row">
+            <input type="text" maxlength="32" value="${action.label.replace(/"/g, '&quot;')}" data-i="${index}" data-f="label" />
+            <label>Size <input type="number" min="8" max="48" value="${action.fontSize || 14}" data-i="${index}" data-f="fontSize" /></label>
+            <label>Color <input type="color" value="${action.color || '#2563eb'}" data-i="${index}" data-f="color" /></label>
+            <label><input type="checkbox" data-i="${index}" data-f="enabled" ${action.enabled ? 'checked' : ''} /> On</label>
+            <label><input type="checkbox" data-i="${index}" data-f="askInput" ${(action.steps || []).some(step => step.type === 'pasteInput') ? 'checked' : ''} /> Ask for input</label>
+            <button data-i="${index}" data-a="del">Delete</button>
+          </div>`
+        if (action.kind === 'macro') {
+          body += (action.steps || []).map((step, stepIndex) => `
+            <div class="step">
+              <span class="seq">${stepText(step, index, stepIndex)}</span>
+              ${step.type === 'keys' ? (
+                rec && rec.index === index && rec.step === stepIndex
+                  ? `<button data-i="${index}" data-s="${stepIndex}" data-a="rec">Stop</button>`
+                  : `<button data-i="${index}" data-s="${stepIndex}" data-a="rec" data-mode="chord">Record hold</button>
+                     <button data-i="${index}" data-s="${stepIndex}" data-a="rec" data-mode="seq">Record tap</button>`
+              ) : ''}
+              ${step.type === 'pasteInput' ? `
+                <input type="text" maxlength="12" value="${String(step.prefix || '').replace(/"/g, '&quot;')}" data-i="${index}" data-s="${stepIndex}" data-f="prefix" placeholder="Prefix" style="width:56px" />
+                <input type="text" maxlength="2" value="${step.digits || ''}" data-i="${index}" data-s="${stepIndex}" data-f="digits" placeholder="6" style="width:36px" title="Pad digits" />
+              ` : ''}
+              <button data-i="${index}" data-s="${stepIndex}" data-a="sup">Up</button>
+              <button data-i="${index}" data-s="${stepIndex}" data-a="sdown">Down</button>
+              <button data-i="${index}" data-s="${stepIndex}" data-a="sdel">Delete</button>
+            </div>`).join('')
+          body += `<div class="row">
+            <button data-i="${index}" data-a="addkeys">Add keys</button>
+            <button data-i="${index}" data-a="addpaste">Add paste</button>
+            <button data-i="${index}" data-a="addyear">Add year-1</button>
+            <button data-i="${index}" data-a="addwait">Add wait</button>
+          </div>`
+        } else {
+          body += `<div class="row">
+            <span class="seq">${recording ? recLabel(index, null) + seqText(rec.draft.hold, rec.draft.tap) : seqText(action.hold, action.tap)}</span>
+            ${recording
+              ? `<button data-i="${index}" data-a="rec">Stop</button>`
+              : `<button data-i="${index}" data-a="rec" data-mode="chord">Record hold</button>
+                 <button data-i="${index}" data-a="rec" data-mode="seq">Record tap</button>`}
+          </div>
+          <div class="row">
+            <button data-i="${index}" data-a="addkeys">Add keys</button>
+          </div>`
+        }
+        card.innerHTML = body
+        list.appendChild(card)
+      })
+    }
+
+    document.getElementById('list').addEventListener('change', event => {
+      const index = Number(event.target.dataset.i)
+      if (Number.isNaN(index)) return
+      const next = cloneActions()
+      if (event.target.dataset.f === 'label') next[index].label = event.target.value
+      if (event.target.dataset.f === 'fontSize') next[index].fontSize = Number(event.target.value)
+      if (event.target.dataset.f === 'color') next[index].color = event.target.value
+      if (event.target.dataset.f === 'enabled') next[index].enabled = event.target.checked
+      if (event.target.dataset.f === 'askInput') {
+        if (event.target.checked) {
+          asMacro(next[index])
+          if (!next[index].steps.some(step => step.type === 'pasteInput')) {
+            next[index].steps.push({ type: 'pasteInput' })
+          }
+        } else if (next[index].steps) {
+          next[index].steps = next[index].steps.filter(step => step.type !== 'pasteInput')
+          if (!next[index].steps.length) next[index].steps = [{ type: 'keys', hold: ['Alt'], tap: ['S'] }]
+        }
+      }
+      if (event.target.dataset.f === 'prefix' || event.target.dataset.f === 'digits') {
+        const stepIndex = Number(event.target.dataset.s)
+        const step = next[index].steps[stepIndex]
+        if (event.target.dataset.f === 'prefix') step.prefix = event.target.value
+        if (event.target.dataset.f === 'digits') {
+          const n = Number(event.target.value)
+          step.digits = Number.isInteger(n) && n > 0 ? n : 0
+        }
+      }
+      save(next)
+    })
+
+    document.getElementById('list').addEventListener('click', event => {
+      const button = event.target.closest('button')
+      if (!button) return
+      const index = Number(button.dataset.i)
+      const stepIndex = button.dataset.s != null ? Number(button.dataset.s) : null
+      const next = cloneActions()
+      const action = next[index]
+      if (button.dataset.a === 'del') {
+        next.splice(index, 1)
+        rec = null
+        return save(next)
+      }
+      if (button.dataset.a === 'addkeys') {
+        asMacro(action)
+        action.steps.push({ type: 'keys', hold: ['Alt'], tap: ['S'] })
+        return save(next)
+      }
+      if (button.dataset.a === 'addpaste') {
+        asMacro(action)
+        action.steps.push({ type: 'pasteInput' })
+        return save(next)
+      }
+      if (button.dataset.a === 'addyear') {
+        asMacro(action)
+        action.steps.push({ type: 'typeYear', offset: -1 })
+        return save(next)
+      }
+      if (button.dataset.a === 'addwait') {
+        asMacro(action)
+        action.steps.push({ type: 'wait', ms: 200 })
+        return save(next)
+      }
+      if (button.dataset.a === 'sdel') {
+        action.steps.splice(stepIndex, 1)
+        return save(next)
+      }
+      if (button.dataset.a === 'sup' && stepIndex > 0) {
+        ;[action.steps[stepIndex - 1], action.steps[stepIndex]] = [action.steps[stepIndex], action.steps[stepIndex - 1]]
+        return save(next)
+      }
+      if (button.dataset.a === 'sdown' && stepIndex < action.steps.length - 1) {
+        ;[action.steps[stepIndex + 1], action.steps[stepIndex]] = [action.steps[stepIndex], action.steps[stepIndex + 1]]
+        return save(next)
+      }
+      if (button.dataset.a === 'rec') {
+        const same = rec && rec.index === index && rec.step === stepIndex
+        if (same) {
+          if (stepIndex == null) {
+            next[index].hold = rec.draft.hold
+            next[index].tap = rec.draft.tap
+          } else {
+            next[index].steps[stepIndex] = { type: 'keys', hold: rec.draft.hold, tap: rec.draft.tap }
+          }
+          rec = null
+          return save(next)
+        }
+        rec = { index, step: stepIndex, mode: button.dataset.mode || 'chord', draft: { hold: [], tap: [] } }
+        render()
+      }
+    })
+
+    document.getElementById('add').onclick = () => {
+      if (state.actions.length >= 8) return showError('At most eight buttons')
+      const used = new Set(state.actions.map(action => action.slot))
+      const slot = [0, 1, 2, 3, 4, 5, 6, 7].find(item => !used.has(item))
+      save(state.actions.concat([{
+        id: `action-${Date.now()}`,
+        label: 'New',
+        enabled: true,
+        kind: 'keys',
+        slot,
+        hold: ['Alt'],
+        tap: ['S'],
+      }]))
+    }
+
+    document.getElementById('lock').onchange = event => window.shortcuts.setLocked(event.target.checked)
+    document.getElementById('arrange').onchange = event => window.shortcuts.setArranging(event.target.checked)
+    document.getElementById('startup').onchange = event => window.shortcuts.setStartWithWindows(event.target.checked)
+    document.getElementById('layout-2x2').onchange = event => { if (event.target.checked) window.shortcuts.setLayout('2x2') }
+    document.getElementById('layout-1x4').onchange = event => { if (event.target.checked) window.shortcuts.setLayout('1x4') }
+
+    window.addEventListener('keydown', event => {
+      if (!rec) return
+      event.preventDefault()
+      const name = keyName(event)
+      if (!name || event.repeat) return
+      if (rec.mode === 'seq') {
+        rec.draft.tap.push(name)
+      } else if (['Alt', 'Ctrl', 'Shift', 'Win'].includes(name)) {
+        if (!rec.draft.hold.includes(name)) rec.draft.hold.push(name)
+      } else {
+        rec.draft.tap.push(name)
+      }
+      render()
+    })
+
+    window.shortcuts.getState().then(next => { state = next; render() })
+    window.shortcuts.onState(next => {
+      state = next
+      if (!rec) render()
+    })
+  </script>
+</body>
+</html>

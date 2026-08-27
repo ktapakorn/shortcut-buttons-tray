@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Shortcuts</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #1f2937; color: #f8fafc; user-select: none; }
+    #root { height: 100%; display: flex; flex-direction: column; }
+    .handle { height: 16px; flex: 0 0 16px; background: #111827; -webkit-app-region: drag; }
+    .handle.locked { -webkit-app-region: no-drag; }
+    .handle.arrange { background: #854d0e; }
+    .grid {
+      flex: 1;
+      display: grid;
+      gap: 2px;
+      padding: 2px;
+      min-height: 0;
+    }
+    .grid.rows-2 { grid-template-rows: 1fr 1fr; }
+    .grid.rows-1 { grid-template-rows: 1fr; }
+    .cell { min-height: 0; }
+    .cell.target { outline: 1px dashed #fbbf24; }
+    button {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #fff;
+      font-weight: 700;
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.1;
+      padding: 0 3px;
+      overflow: hidden;
+      -webkit-app-region: no-drag;
+    }
+    button:active { filter: brightness(0.82); }
+    button.arrange { cursor: grab; filter: brightness(0.9); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    const root = document.getElementById('root')
+    let dragFrom = null
+
+    function cellAt(x, y) {
+      const node = document.elementFromPoint(x, y)
+      return node && node.closest ? node.closest('[data-slot]') : null
+    }
+
+    function render(state) {
+      const arranging = Boolean(state.panel.arranging) && !state.panel.locked
+      const bySlot = new Map((state.actions || []).filter(action => action.enabled).map(action => [action.slot, action]))
+      root.innerHTML = ''
+      const handle = document.createElement('div')
+      handle.className = 'handle'
+      if (state.panel.locked) handle.classList.add('locked')
+      if (arranging) handle.classList.add('arrange')
+      root.appendChild(handle)
+      const list = state.actions || []
+      let needed = list.length
+      for (const action of list) {
+        if (Number.isInteger(action.slot) && action.slot + 1 > needed) needed = action.slot + 1
+      }
+      needed = Math.min(8, Math.max(4, needed))
+      const row = state.panel.layout === '1x4' || state.panel.layout === '1x8'
+      const columns = row ? needed : Math.max(2, Math.ceil(needed / 2))
+      const cells = row ? needed : columns * 2
+      const grid = document.createElement('div')
+      grid.className = row ? 'grid rows-1' : 'grid rows-2'
+      grid.style.gridTemplateColumns = `repeat(${columns}, 1fr)`
+      for (let slot = 0; slot < cells; slot += 1) {
+        const cell = document.createElement('div')
+        cell.className = 'cell'
+        cell.dataset.slot = String(slot)
+        const action = bySlot.get(slot)
+        if (action) {
+          const button = document.createElement('button')
+          button.textContent = action.label
+          button.style.fontSize = `${action.fontSize || 14}px`
+          button.style.background = action.color || '#2563eb'
+          button.dataset.slot = String(slot)
+          if (arranging) {
+            button.className = 'arrange'
+            button.addEventListener('pointerdown', event => {
+              event.preventDefault()
+              dragFrom = slot
+            })
+          } else {
+            button.addEventListener('pointerdown', event => {
+              event.preventDefault()
+              window.shortcuts.run(action.id)
+            })
+          }
+          cell.appendChild(button)
+        }
+        grid.appendChild(cell)
+      }
+      root.appendChild(grid)
+    }
+
+    window.addEventListener('pointerup', event => {
+      if (dragFrom == null) return
+      const cell = cellAt(event.clientX, event.clientY)
+      const toSlot = cell ? Number(cell.dataset.slot) : NaN
+      const fromSlot = dragFrom
+      dragFrom = null
+      document.querySelectorAll('.cell.target').forEach(node => node.classList.remove('target'))
+      if (!Number.isNaN(toSlot) && fromSlot !== toSlot) window.shortcuts.swapSlots(fromSlot, toSlot)
+    })
+
+    window.addEventListener('pointermove', event => {
+      if (dragFrom == null) return
+      document.querySelectorAll('.cell.target').forEach(node => node.classList.remove('target'))
+      const cell = cellAt(event.clientX, event.clientY)
+      if (cell) cell.classList.add('target')
+    })
+
+    window.shortcuts.getState().then(render)
+    window.shortcuts.onState(render)
+  </script>
+</body>
+</html>
