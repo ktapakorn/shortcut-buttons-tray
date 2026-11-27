@@ -83,7 +83,7 @@
         }
         return 'Paste input text'
       }
-      if (step.type === 'typeYear') return `Type year ${step.offset}`
+      if (step.type === 'typeYear') return `Type year ${step.offset} (system)`
       if (step.type === 'wait') return `Wait ${step.ms}ms`
       return seqText(step.hold, step.tap)
     }
@@ -107,6 +107,7 @@
         hold: action.hold ? [...action.hold] : undefined,
         tap: action.tap ? [...action.tap] : undefined,
         steps: action.steps ? action.steps.map(step => ({ ...step, hold: step.hold && [...step.hold], tap: step.tap && [...step.tap] })) : undefined,
+        url: action.url,
       }))
     }
 
@@ -140,10 +141,14 @@
             <label>Size <input type="number" min="8" max="48" value="${action.fontSize || 14}" data-i="${index}" data-f="fontSize" /></label>
             <label>Color <input type="color" value="${action.color || '#2563eb'}" data-i="${index}" data-f="color" /></label>
             <label><input type="checkbox" data-i="${index}" data-f="enabled" ${action.enabled ? 'checked' : ''} /> On</label>
-            <label><input type="checkbox" data-i="${index}" data-f="askInput" ${(action.steps || []).some(step => step.type === 'pasteInput') ? 'checked' : ''} /> Ask for input</label>
+            ${action.kind === 'openUrl' ? '' : `<label><input type="checkbox" data-i="${index}" data-f="askInput" ${(action.steps || []).some(step => step.type === 'pasteInput') ? 'checked' : ''} /> Ask for input</label>`}
             <button data-i="${index}" data-a="del">Delete</button>
           </div>`
-        if (action.kind === 'macro') {
+        if (action.kind === 'openUrl') {
+          body += `<div class="row">
+            <label>URL <input type="text" value="${String(action.url || 'https://qt.rcwos.com').replace(/"/g, '&quot;')}" data-i="${index}" data-f="url" /></label>
+          </div>`
+        } else if (action.kind === 'macro') {
           body += (action.steps || []).map((step, stepIndex) => `
             <div class="step">
               <span class="seq">${stepText(step, index, stepIndex)}</span>
@@ -192,6 +197,7 @@
       if (event.target.dataset.f === 'fontSize') next[index].fontSize = Number(event.target.value)
       if (event.target.dataset.f === 'color') next[index].color = event.target.value
       if (event.target.dataset.f === 'enabled') next[index].enabled = event.target.checked
+      if (event.target.dataset.f === 'url') next[index].url = event.target.value
       if (event.target.dataset.f === 'askInput') {
         if (event.target.checked) {
           asMacro(next[index])

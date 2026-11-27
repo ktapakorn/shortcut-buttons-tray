@@ -2,7 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const { spawn, execFile } = require('child_process')
 const { promisify } = require('util')
-const { app, BrowserWindow, Menu, Tray, ipcMain, dialog, nativeImage, screen, clipboard } = require('electron')
+const { app, BrowserWindow, Menu, Tray, ipcMain, dialog, nativeImage, screen, clipboard, shell } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const {
   MIN_WIDTH,
@@ -14,8 +14,10 @@ const {
   normalizeActions,
   toEvents,
   yearEvents,
+  eraFromShownYear,
   needsPrompt,
   formatPasteText,
+  openPackedUrl,
   promptMeta,
   swapSlots,
   modifierReleaseEvents,
@@ -156,10 +158,12 @@ function helperRequest(payload) {
   return next
 }
 
-function sendEvents(events) {
-  return helperRequest({
+function sendEvents(events, options = {}) {
+  const payload = {
     events: events.map(event => ({ vk: event.vk, up: event.up })),
-  })
+  }
+  if (options.raw) payload.raw = true
+  return helperRequest(payload)
 }
 
 async function pinOverlay() {
@@ -230,7 +234,12 @@ async function runMacro(action, inputText) {
       clipboard.writeText(formatPasteText(step, inputText))
       await sendKeys(['Ctrl'], ['V'])
     } else if (step.type === 'typeYear') {
-      const reply = await sendEvents(yearEvents(step.offset))
+      let era = 'ce'
+      try {
+        const cal = await helperRequest({ cmd: 'calendar' })
+        if (cal?.ok) era = eraFromShownYear(cal.year)
+      } catch { /* unreadable calendar stays Gregorian */ }
+      const reply = await sendEvents(yearEvents(step.offset, new Date(), era), { raw: true })
       if (!reply?.ok) throw new Error(reply?.error || 'Send failed')
     } else if (step.type === 'keys') {
       await sendKeys(step.hold, step.tap)
@@ -243,6 +252,18 @@ async function runAction(id) {
   if (state.panel.arranging) return { ok: false, error: 'Arranging' }
   const action = state.actions.find(item => item.id === id && item.enabled)
   if (!action) return noteError('Unknown action')
+  if (action.kind === 'openUrl') {
+    try {
+      const inputText = await askText(promptMeta(action))
+      if (inputText == null || !String(inputText).trim()) return { ok: false, error: 'Cancelled' }
+      await shell.openExternal(openPackedUrl(action.url, inputText))
+      lastError = ''
+      updateTray()
+      return { ok: true }
+    } catch (error) {
+      return noteError(error.message)
+    }
+  }
   try {
     let inputText = ''
     if (needsPrompt(action)) {
@@ -367,16 +388,18 @@ function broadcast() {
 
 function showPrompt(meta) {
   promptMetaLast = meta || { placeholder: 'Text to paste' }
+  const title = promptMetaLast.title || 'Paste text'
   if (promptWindow && !promptWindow.isDestroyed()) {
+    promptWindow.setTitle(title)
     promptWindow.show()
     promptWindow.focus()
     promptWindow.webContents.send('prompt:reset', promptMetaLast)
     return
   }
   promptWindow = new BrowserWindow({
-    width: 360,
-    height: 120,
-    title: 'Paste text',
+    width: 420,
+    height: title === 'Paste text' ? 120 : 150,
+    title,
     show: false,
     alwaysOnTop: true,
     backgroundColor: '#f4f6f8',

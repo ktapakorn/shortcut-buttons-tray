@@ -12,7 +12,7 @@ Copy `dist\RCW Shortcut Buttons Setup 0.1.0.exe` to other Windows PCs and run it
 
 ## Online updates
 
-Installed tills check [GitHub Releases](https://github.com/ktapakorn/shortcut-buttons-tray/releases) on launch, or from the tray item **Check for updates…**. A newer installer downloads and installs when the app quits. Panel position is kept; the four button recipes are replaced with the ones in that build.
+Installed tills check [GitHub Releases](https://github.com/ktapakorn/shortcut-buttons-tray/releases) on launch, or from the tray item **Check for updates…**. A newer installer downloads and installs when the app quits. Panel position is kept; the button recipes are replaced with the ones in that build. The packed-notice button opens the till's saved web address.
 
 The repo must be **public** (`ktapakorn/shortcut-buttons-tray`).
 

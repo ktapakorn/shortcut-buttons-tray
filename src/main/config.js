@@ -153,6 +153,16 @@ function defaultActions() {
         { type: 'keys', hold: ['Alt'], tap: ['S'] },
       ],
     },
+    {
+      id: 'packed',
+      label: 'แจ้งแพ็คเสร็จ',
+      fontSize: 15,
+      color: '#0f766e',
+      enabled: true,
+      kind: 'openUrl',
+      slot: 4,
+      url: 'https://qt.rcwos.com',
+    },
   ]
 }
 
@@ -161,7 +171,7 @@ function defaultState() {
     version: CONFIG_VERSION,
     actions: defaultActions(),
     panel: {
-      preferred: { x: null, y: null, width: 350, height: 81, displayId: null },
+      preferred: { x: null, y: null, width: layoutPreset('1x4', defaultActions().length).width, height: 81, displayId: null },
       layout: '1x4',
       locked: false,
       visible: true,
@@ -210,12 +220,36 @@ function normalizeStep(step) {
   throw new Error('Unknown step')
 }
 
+function actionKind(action) {
+  if (action?.kind === 'macro' || action?.kind === 'openUrl') return action.kind
+  if (action?.kind && action.kind !== 'keys') return action.kind
+  return 'keys'
+}
+
+function normalizeUrlBase(value) {
+  const text = String(value || '').trim()
+  if (!text) return 'https://qt.rcwos.com'
+  try {
+    const url = new URL(text)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'https://qt.rcwos.com'
+    return url.origin
+  } catch {
+    return 'https://qt.rcwos.com'
+  }
+}
+
+function openPackedUrl(base, inputText) {
+  const q = String(inputText ?? '').trim()
+  return `${normalizeUrlBase(base)}/packed-notify?q=${encodeURIComponent(q)}`
+}
+
 function validateAction(action) {
   if (!action || typeof action !== 'object') return 'Invalid action'
   if (typeof action.label !== 'string' || !action.label.trim()) return 'Label required'
   if (action.label.trim().length > MAX_LABEL) return 'Label too long'
-  const kind = action.kind === 'macro' ? 'macro' : action.kind && action.kind !== 'keys' ? action.kind : 'keys'
-  if (kind !== 'keys' && kind !== 'macro') return 'Unknown kind'
+  const kind = actionKind(action)
+  if (kind !== 'keys' && kind !== 'macro' && kind !== 'openUrl') return 'Unknown kind'
+  if (kind === 'openUrl') return null
   if (kind === 'macro') {
     if (!Array.isArray(action.steps) || !action.steps.length) return 'At least one step required'
     try {
@@ -242,7 +276,7 @@ function normalizeSlot(slot, index) {
 function normalizeAction(action, index) {
   const error = validateAction(action)
   if (error) throw new Error(error)
-  const kind = action.kind === 'macro' ? 'macro' : 'keys'
+  const kind = actionKind(action)
   const base = {
     id: typeof action.id === 'string' && action.id ? action.id : `action-${index + 1}`,
     label: String(action.label).trim(),
@@ -252,6 +286,7 @@ function normalizeAction(action, index) {
     kind,
     slot: normalizeSlot(action.slot, index),
   }
+  if (kind === 'openUrl') return { ...base, url: normalizeUrlBase(action.url) }
   if (kind === 'macro') {
     return { ...base, steps: action.steps.map(normalizeStep) }
   }
@@ -305,12 +340,23 @@ function toEvents(action) {
   return events
 }
 
-function typeYearText(offset = -1, now = new Date()) {
-  return String(now.getFullYear() + Number(offset || 0))
+function eraFromCalendar(calendar) {
+  return Number(calendar) === 7 ? 'be' : 'ce'
 }
 
-function yearEvents(offset = -1, now = new Date()) {
-  return toEvents({ hold: [], tap: typeYearText(offset, now).split('') })
+function eraFromShownYear(shown, now = new Date()) {
+  const year = Number(shown)
+  if (!Number.isInteger(year)) return 'ce'
+  return year >= now.getFullYear() + 400 ? 'be' : 'ce'
+}
+
+function typeYearText(offset = -1, now = new Date(), era = 'ce') {
+  const year = now.getFullYear() + Number(offset || 0)
+  return String(era === 'be' ? year + 543 : year)
+}
+
+function yearEvents(offset = -1, now = new Date(), era = 'ce') {
+  return toEvents({ hold: [], tap: typeYearText(offset, now, era).split('') })
 }
 
 function formatPasteText(step, inputText) {
@@ -322,6 +368,7 @@ function formatPasteText(step, inputText) {
 }
 
 function promptMeta(action) {
+  if (action?.kind === 'openUrl') return { title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123 หรือ W006' }
   const step = (action?.steps || []).find(item => item.type === 'pasteInput')
   if (!step) return { placeholder: 'Text to paste' }
   if (step.prefix || step.digits) {
@@ -332,6 +379,7 @@ function promptMeta(action) {
 }
 
 function needsPrompt(action) {
+  if (action?.kind === 'openUrl') return true
   return action?.kind === 'macro' && (action.steps || []).some(step => step.type === 'pasteInput')
 }
 
@@ -480,10 +528,15 @@ function applyInstallDefaults(parsed) {
   const defaults = defaultState()
   if (!parsed || typeof parsed !== 'object') return defaults
   const previous = mergeState(defaults, parsed)
+  const fromColumns = layoutGrid(previous.panel.layout, previous.actions).columns
+  const toColumns = layoutGrid(previous.panel.layout, defaults.actions).columns
   return {
     version: CONFIG_VERSION,
     actions: defaults.actions,
-    panel: previous.panel,
+    panel: {
+      ...previous.panel,
+      preferred: scalePanelWidth(previous.panel.preferred, fromColumns, toColumns, previous.panel.layout),
+    },
     startWithWindows: previous.startWithWindows,
   }
 }
@@ -569,10 +622,13 @@ module.exports = {
   defaultTxtSteps,
   defaultQpSteps,
   formatPasteText,
+  openPackedUrl,
   promptMeta,
   validateAction,
   normalizeActions,
   toEvents,
+  eraFromCalendar,
+  eraFromShownYear,
   typeYearText,
   yearEvents,
   needsPrompt,

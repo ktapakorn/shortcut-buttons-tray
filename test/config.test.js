@@ -10,12 +10,15 @@ const {
   defaultActions,
   defaultQpSteps,
   formatPasteText,
+  openPackedUrl,
   promptMeta,
   MAX_LABEL,
   DEFAULT_COLOR,
   normalizeActions,
   validateAction,
   toEvents,
+  eraFromCalendar,
+  eraFromShownYear,
   typeYearText,
   yearEvents,
   needsPrompt,
@@ -41,6 +44,7 @@ test('defaults match the current till setup', () => {
     ['txt', 'เปิดใบเสนอ', 1, '#2563eb'],
     ['sts', 'รายการใบเสนอ', 2, '#2563eb'],
     ['drawer', 'ลิ้นชัก', 3, '#21fd6e'],
+    ['packed', 'แจ้งแพ็คเสร็จ', 4, '#0f766e'],
   ])
   const txt = actions.find(action => action.id === 'txt')
   assert.deepEqual(txt.steps.map(step => step.type), defaultQpSteps().map(step => step.type))
@@ -50,7 +54,14 @@ test('defaults match the current till setup', () => {
   assert.ok(needsPrompt(txt))
   assert.deepEqual(actions.find(action => action.id === 'ss').steps[0].tap, ['Alt', 'S', 'V'])
   assert.equal(defaultState().panel.layout, '1x4')
-  assert.equal(defaultState().panel.preferred.width, 350)
+  assert.equal(defaultState().panel.preferred.width, 450)
+  const packed = actions.find(action => action.id === 'packed')
+  assert.equal(packed.kind, 'openUrl')
+  assert.equal(packed.url, 'https://qt.rcwos.com')
+  assert.equal(needsPrompt(packed), true)
+  assert.deepEqual(promptMeta(packed), { title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123 หรือ W006' })
+  assert.equal(openPackedUrl(packed.url, 'W006'), 'https://qt.rcwos.com/packed-notify?q=W006')
+  assert.equal(openPackedUrl(packed.url, '454'), 'https://qt.rcwos.com/packed-notify?q=454')
 })
 
 test('ask-for-input adds a paste step and removing it clears the prompt', () => {
@@ -92,13 +103,14 @@ test('rejects a ninth button and grows the grid at five', () => {
   assert.throws(() => normalizeActions(extra), /eight/)
   const eight = extra.slice(0, 8)
   assert.equal(normalizeActions(eight).length, 8)
-  const four = layoutGrid('2x2', defaultActions())
+  const four = layoutGrid('2x2', defaultActions().slice(0, 4))
   assert.deepEqual(four, { cells: 4, columns: 2, rows: 2 })
+  assert.deepEqual(layoutGrid('2x2', defaultActions()), { cells: 6, columns: 3, rows: 2 })
   const wide = layoutGrid('2x2', eight)
   assert.deepEqual(wide, { cells: 8, columns: 4, rows: 2 })
   const row = layoutGrid('1x4', eight)
   assert.deepEqual(row, { cells: 8, columns: 8, rows: 1 })
-  const five = defaultActions().concat([{ label: 'X', hold: ['Alt'], tap: ['S'], slot: 4 }])
+  const five = defaultActions().slice(0, 4).concat([{ label: 'X', hold: ['Alt'], tap: ['S'], slot: 4 }])
   assert.deepEqual(layoutGrid('1x4', five), { cells: 5, columns: 5, rows: 1 })
   assert.deepEqual(layoutGrid('2x2', five), { cells: 6, columns: 3, rows: 2 })
   assert.equal(scalePanelWidth({ width: 350 }, 4, 5, '1x4').width, Math.round(350 * 5 / 4))
@@ -153,10 +165,20 @@ test('SS and STS event order, then modifier release', () => {
   assert.deepEqual(modifierReleaseEvents().map(event => event.name), ['Alt', 'Ctrl', 'Shift', 'Win'])
 })
 
-test('typeYear offset -1 is last calendar year', () => {
+test('typeYear offset -1 follows พ.ศ. or ค.ศ.', () => {
   const now = new Date('2026-08-17T00:00:00')
-  assert.equal(typeYearText(-1, now), '2025')
-  assert.deepEqual(names(yearEvents(-1, now)), [
+  assert.equal(eraFromCalendar(7), 'be')
+  assert.equal(eraFromCalendar(1), 'ce')
+  assert.equal(eraFromCalendar(undefined), 'ce')
+  assert.equal(eraFromShownYear(2026, now), 'ce')
+  assert.equal(eraFromShownYear(2569, now), 'be')
+  assert.equal(eraFromShownYear(undefined, now), 'ce')
+  assert.equal(typeYearText(-1, now, 'be'), '2568')
+  assert.deepEqual(names(yearEvents(-1, now, 'be')), [
+    '2:down', '2:up', '5:down', '5:up', '6:down', '6:up', '8:down', '8:up',
+  ])
+  assert.equal(typeYearText(-1, now, 'ce'), '2025')
+  assert.deepEqual(names(yearEvents(-1, now, 'ce')), [
     '2:down', '2:up', '0:down', '0:up', '2:down', '2:up', '5:down', '5:up',
   ])
 })
@@ -204,7 +226,7 @@ test('atomic save and corrupt recovery', () => {
   assert.equal(defaults.startWithWindows, true)
 })
 
-test('reinstall keeps panel position and replaces the four recipes', () => {
+test('reinstall keeps panel position and replaces the button recipes', () => {
   const previous = {
     version: 1,
     actions: [
@@ -220,13 +242,19 @@ test('reinstall keeps panel position and replaces the four recipes', () => {
     startWithWindows: false,
   }
   const next = applyInstallDefaults(previous)
-  assert.deepEqual(next.actions.map(action => action.id), ['ss', 'txt', 'sts', 'drawer'])
+  assert.deepEqual(next.actions.map(action => action.id), ['ss', 'txt', 'sts', 'drawer', 'packed'])
   assert.deepEqual(next.actions.find(action => action.id === 'txt').steps[0], {
     type: 'keys',
     hold: [],
     tap: ['Alt', 'S', 'T', 'S'],
   })
   assert.deepEqual(next.panel.preferred, previous.panel.preferred)
+  const widened = applyInstallDefaults({
+    actions: defaultActions().slice(0, 4),
+    panel: { layout: '1x4', preferred: { x: 10, y: 20, width: 350, height: 81 } },
+  })
+  assert.equal(widened.panel.preferred.width, Math.round(350 * 5 / 4))
+  assert.equal(widened.panel.preferred.x, 10)
   assert.equal(next.panel.locked, true)
   assert.equal(next.startWithWindows, false)
   const fresh = applyInstallDefaults(null)

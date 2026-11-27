@@ -6,12 +6,15 @@
   <style>
     body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #f4f6f8; }
     main { padding: 12px; display: flex; gap: 8px; align-items: center; }
-    input { flex: 1; padding: 6px 8px; font: inherit; }
+    #title:empty { display: none; }
+    #title { font-weight: 700; white-space: nowrap; }
+    input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; }
     button { padding: 6px 10px; }
   </style>
 </head>
 <body>
   <main>
+    <label id="title" for="text"></label>
     <input id="text" type="text" placeholder="Text to paste" autofocus />
     <button id="ok">OK</button>
   </main>
@@ -29,6 +32,8 @@
     function reset(meta) {
       field.value = ''
       field.placeholder = meta?.placeholder || 'Text to paste'
+      document.getElementById('title').textContent = meta?.title || ''
+      document.title = meta?.title || 'Paste text'
       field.focus()
     }
     window.shortcuts.onPromptReset(reset)
