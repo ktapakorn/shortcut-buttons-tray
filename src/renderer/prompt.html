@@ -4,39 +4,356 @@
   <meta charset="utf-8" />
   <title>Paste text</title>
   <style>
-    body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #f4f6f8; }
-    main { padding: 12px; display: flex; gap: 8px; align-items: center; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #f4f6f8;
+      color: #111827;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel {
+      flex: 1;
+      min-height: 0;
+      box-sizing: border-box;
+      padding: 22px 24px 16px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #ask, #result, #login { flex: 1; min-height: 0; overflow: hidden; }
+    #ask { display: flex; flex-direction: column; gap: 12px; }
+    #ask[hidden], #result[hidden], #login[hidden] { display: none; }
+    #login { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+    .login-label { display: flex; flex-direction: column; gap: 2px; font-size: 14px; font-weight: 700; }
+    #login input { font-size: 18px; font-weight: 600; padding: 4px 12px; }
+    #login-kicker { margin: 0; font-size: 26px; font-weight: 800; line-height: 1.15; text-align: center; }
+    body.login .panel { padding: 12px 24px 10px; }
+    body.login .actions { margin-top: 12px; }
+    body.login .actions button { width: 220px; height: 64px; font-size: 28px; }
+    #login-kicker.alert { color: #b91c1c; }
+    #login-error { margin: 0; color: #b91c1c; font-size: 18px; font-weight: 700; text-align: center; }
+    #login-error:empty { display: none; }
+    #banner { display: none; flex: none; padding: 16px 24px; color: #fff; }
+    #banner-title { margin: 0; font-size: 28px; font-weight: 800; line-height: 1.1; }
+    #banner-branch { margin: 6px 0 0; font-size: 20px; font-weight: 700; line-height: 1.1; }
+    #banner-branch:empty { display: none; }
+    #signed-in {
+      display: none;
+      flex: none;
+      margin: 0;
+      padding: 8px 24px 0;
+      text-align: center;
+      color: #9ca3af;
+      font-size: 16px;
+      font-weight: 500;
+    }
+    #signed-in.show { display: block; }
+    body.login #signed-in { display: none; }
+    body.pack #banner { display: block; background: #0f766e; }
+    body.quote #banner { display: block; background: #2563eb; }
+    body.pack #title, body.quote #title { display: none; }
+    #title { font-size: 18px; font-weight: 700; }
     #title:empty { display: none; }
-    #title { font-weight: 700; white-space: nowrap; }
-    input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; }
-    button { padding: 6px 10px; }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid #d1d5db;
+      border-radius: 20px;
+      background: #fff;
+      color: #111827;
+      font-size: 40px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      padding: 10px 14px;
+    }
+    body.large #text {
+      align-self: center;
+      width: 68%;
+      font-size: 60px;
+      line-height: 1;
+      padding: 2px 14px;
+    }
+    input::placeholder { color: #d1d5db; font-weight: 500; }
+    input:focus {
+      outline: none;
+      border: 6px solid #2563eb;
+      background: #dbeafe;
+    }
+    body.pack input:focus {
+      border-color: #0f766e;
+      background: #ccfbf1;
+    }
+    body.quote input:focus {
+      border-color: #2563eb;
+      background: #dbeafe;
+    }
+    #result { display: flex; flex-direction: column; gap: 6px; outline: none; }
+    #kicker, #figure, #amount, #detail, #result-text, #hint { margin: 0; }
+    #kicker { font-size: 28px; font-weight: 800; line-height: 1.15; }
+    #kicker.alert { color: #b91c1c; }
+    #figure { margin-top: 8px; font-size: 64px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+    #amount { margin-top: 4px; font-size: 40px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+    #detail { margin-top: 10px; font-size: 28px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; white-space: pre-line; }
+    #kicker:empty, #figure:empty, #amount:empty, #detail:empty, #result-text:empty, #hint:empty { display: none; }
+    #result-text { font-size: 28px; font-weight: 800; line-height: 1.25; }
+    #result-text.error { color: #b91c1c; }
+    body.small #result-text, body.small #kicker, body.small #detail { font-size: 18px; }
+    body.small #figure { font-size: 28px; }
+    body.small .panel { padding: 10px 12px; }
+    body.small #ask { flex-direction: row; align-items: center; gap: 8px; }
+    body.small #title { font-size: 14px; white-space: nowrap; }
+    body.small input { font-size: 16px; font-weight: 600; padding: 6px 8px; }
+    #hint { margin-top: auto; color: #6b7280; font-size: 15px; }
+    #choices { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+    #choices:empty { display: none; }
+    #choices button {
+      text-align: left;
+      font: inherit;
+      font-size: 22px;
+      font-weight: 700;
+      padding: 12px 14px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      background: #fff;
+      color: #111827;
+    }
+    body.small #choices button { font-size: 14px; padding: 6px 8px; }
+    .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; flex: none; }
+    .actions button {
+      min-width: 88px;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 700;
+      padding: 8px 16px;
+    }
+    body.large .panel { justify-content: center; }
+    body.large #ask,
+    body.large #result,
+    body.large #login { flex: 0 0 auto; overflow: visible; }
+    body.large #ask,
+    body.large #result { text-align: center; }
+    body.large .actions {
+      justify-content: center;
+      gap: 24px;
+      margin-top: 28px;
+    }
+    body.large .actions button {
+      width: 250px;
+      height: 96px;
+      font-size: 36px;
+      border-radius: 14px;
+    }
+    #close { border: 1px solid #d1d5db; background: #fff; color: #111827; }
+    #ok { border: 0; background: #111827; color: #fff; }
+    body.pack #ok { background: #0f766e; }
+    body.quote #ok { background: #2563eb; }
+    #ok[hidden] { display: none; }
   </style>
 </head>
-<body>
-  <main>
-    <label id="title" for="text"></label>
-    <input id="text" type="text" placeholder="Text to paste" autofocus />
-    <button id="ok">OK</button>
+<body class="entry small">
+  <header id="banner"><p id="banner-title"></p><p id="banner-branch"></p></header>
+  <p id="signed-in"></p>
+  <main class="panel">
+    <section id="ask">
+      <label id="title" for="text"></label>
+      <input id="text" type="text" placeholder="Text to paste" autofocus />
+    </section>
+    <section id="login" hidden>
+      <p id="login-kicker"></p>
+      <label class="login-label">ชื่อผู้ใช้ <input id="login-user" type="text" autocomplete="username" /></label>
+      <label class="login-label">รหัสผ่าน <input id="login-pass" type="password" autocomplete="current-password" /></label>
+      <label class="login-label">Server <input id="login-base" type="text" spellcheck="false" /></label>
+      <p id="login-error"></p>
+    </section>
+    <section id="result" hidden tabindex="0">
+      <p id="kicker"></p>
+      <p id="figure"></p>
+      <p id="amount"></p>
+      <p id="detail"></p>
+      <p id="result-text"></p>
+      <div id="choices"></div>
+      <p id="hint"></p>
+    </section>
+    <div class="actions">
+      <button id="close" type="button">ปิด</button>
+      <button id="ok" type="button">ตกลง</button>
+    </div>
   </main>
   <script>
     const field = document.getElementById('text')
+    const ask = document.getElementById('ask')
+    const result = document.getElementById('result')
+    const login = document.getElementById('login')
+    const ok = document.getElementById('ok')
+    let choosing = false
+    let large = false
+    let accent = ''
+
     function submit() { window.shortcuts.submitPrompt(field.value) }
-    document.getElementById('ok').onclick = submit
+    function submitLogin() {
+      window.shortcuts.submitLogin({
+        base: document.getElementById('login-base').value,
+        username: document.getElementById('login-user').value,
+        password: document.getElementById('login-pass').value,
+      })
+    }
+    function close() {
+      if (!login.hidden || !result.hidden) window.shortcuts.dismissPrompt()
+      else window.shortcuts.cancelPrompt()
+    }
+    function confirm() {
+      if (!login.hidden) {
+        submitLogin()
+        return
+      }
+      if (!result.hidden) {
+        if (!choosing) window.shortcuts.dismissPrompt()
+        return
+      }
+      submit()
+    }
+    ok.onclick = confirm
+    document.getElementById('close').onclick = close
     field.addEventListener('keydown', event => {
       if (event.key === 'Enter') event.preventDefault()
-      if (event.key === 'Escape') window.shortcuts.cancelPrompt()
+      if (event.key === 'Escape') close()
     })
     field.addEventListener('keyup', event => {
       if (event.key === 'Enter') submit()
     })
+
+    function showSignedIn(name) {
+      const line = document.getElementById('signed-in')
+      const who = String(name || '').trim()
+      line.textContent = who ? `เข้าสู่ระบบแล้ว · ${who}` : ''
+      line.classList.toggle('show', Boolean(who))
+    }
+
+    function showBranch(name) {
+      document.getElementById('banner-branch').textContent = String(name || '').trim()
+    }
+
+    function paint(mode) {
+      document.body.className = [mode || '', large ? 'large' : 'small', accent].filter(Boolean).join(' ')
+    }
+
     function reset(meta) {
+      choosing = false
+      large = Boolean(meta?.large)
+      accent = meta?.accent || ''
+      paint('entry')
+      document.getElementById('banner-title').textContent = meta?.title || ''
+      showBranch(meta?.branchName)
+      ask.hidden = false
+      result.hidden = true
+      login.hidden = true
+      ok.hidden = false
+      ok.textContent = 'ตกลง'
       field.value = ''
       field.placeholder = meta?.placeholder || 'Text to paste'
       document.getElementById('title').textContent = meta?.title || ''
       document.title = meta?.title || 'Paste text'
+      showSignedIn(meta?.signedInAs)
       field.focus()
     }
+
+    function showLogin(view) {
+      choosing = false
+      large = true
+      accent = view?.accent || accent
+      paint('login')
+      document.getElementById('banner-title').textContent = view?.banner || ''
+      if (typeof view?.branchName === 'string') showBranch(view.branchName)
+      ask.hidden = true
+      result.hidden = true
+      login.hidden = false
+      ok.hidden = false
+      ok.textContent = 'เข้าสู่ระบบ'
+      const kicker = document.getElementById('login-kicker')
+      kicker.textContent = view?.title || 'ยังไม่ได้เข้าสู่ระบบ'
+      kicker.className = view?.titleTone || 'alert'
+      document.getElementById('login-user').value = view?.username || ''
+      document.getElementById('login-pass').value = ''
+      document.getElementById('login-base').value = view?.base || ''
+      document.getElementById('login-error').textContent = view?.error || ''
+      document.title = view?.banner || view?.title || 'เข้าสู่ระบบ'
+      document.getElementById('login-user').focus()
+      showSignedIn('')
+    }
+
+    function showView(view) {
+      if (view?.accent) accent = view.accent
+      if (view?.large != null) large = Boolean(view.large)
+      if (view?.banner) document.getElementById('banner-title').textContent = view.banner
+      if (typeof view?.branchName === 'string') showBranch(view.branchName)
+      if (view?.mode === 'login') {
+        showLogin(view)
+        return
+      }
+      choosing = Boolean(view?.choices?.length)
+      const mode = view?.mode === 'warn' ? 'warn' : view?.mode === 'choose' ? 'choose' : 'result'
+      paint(mode)
+      ask.hidden = true
+      result.hidden = false
+      login.hidden = true
+      ok.hidden = choosing
+      ok.textContent = 'ตกลง'
+      const kicker = document.getElementById('kicker')
+      kicker.textContent = view?.title || ''
+      kicker.className = view?.titleTone || ''
+      document.getElementById('figure').textContent = view?.figure || ''
+      document.getElementById('amount').textContent = view?.amount || ''
+      document.getElementById('detail').textContent = view?.detail || ''
+      const text = document.getElementById('result-text')
+      text.textContent = view?.text || ''
+      text.className = view?.tone || ''
+      document.getElementById('hint').textContent = view?.hint || ''
+      document.title = view?.title || view?.text || 'แจ้งแพ็คเสร็จ'
+      const choices = document.getElementById('choices')
+      choices.innerHTML = ''
+      for (const choice of view?.choices || []) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.textContent = choice.label
+        button.addEventListener('click', () => window.shortcuts.choosePacked(choice.id))
+        choices.appendChild(button)
+      }
+      result.focus()
+    }
+
+    login.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        submitLogin()
+      }
+    })
+
+    window.addEventListener('keydown', event => {
+      if (!login.hidden) {
+        if (event.key === 'Escape' || event.key === 'End') {
+          event.preventDefault()
+          window.shortcuts.dismissPrompt()
+        }
+        return
+      }
+      if (result.hidden) return
+      if (event.key === 'Escape' || event.key === 'End') {
+        event.preventDefault()
+        window.shortcuts.dismissPrompt()
+        return
+      }
+      if (event.key === 'Enter' && !(choosing && event.target.closest('#choices'))) {
+        event.preventDefault()
+        window.shortcuts.dismissPrompt()
+      }
+    })
+
     window.shortcuts.onPromptReset(reset)
+    window.shortcuts.onPromptView(showView)
     reset()
   </script>
 </body>

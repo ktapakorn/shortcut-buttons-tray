@@ -159,11 +159,24 @@ function defaultActions() {
       fontSize: 15,
       color: '#0f766e',
       enabled: true,
-      kind: 'openUrl',
+      kind: 'packedNotify',
       slot: 4,
-      url: 'https://qt.rcwos.com',
     },
   ]
+}
+
+const PACKED_BRANCHES = {
+  '1': 'ผ้าใบราชวงศ์',
+  '2': 'ราชวงศ์พัฒนา',
+  '5': 'เซ็นทรัลแพค',
+}
+
+function packedBranchName(branch) {
+  return PACKED_BRANCHES[String(branch || '')] || ''
+}
+
+function defaultPacked() {
+  return { base: 'https://qt.rcwos.com', token: '', user: '', branch: '' }
 }
 
 function defaultState() {
@@ -178,6 +191,7 @@ function defaultState() {
       arranging: false,
     },
     startWithWindows: true,
+    packed: defaultPacked(),
   }
 }
 
@@ -221,7 +235,8 @@ function normalizeStep(step) {
 }
 
 function actionKind(action) {
-  if (action?.kind === 'macro' || action?.kind === 'openUrl') return action.kind
+  if (action?.kind === 'packedNotify' || action?.kind === 'openUrl') return 'packedNotify'
+  if (action?.kind === 'macro') return action.kind
   if (action?.kind && action.kind !== 'keys') return action.kind
   return 'keys'
 }
@@ -238,9 +253,119 @@ function normalizeUrlBase(value) {
   }
 }
 
-function openPackedUrl(base, inputText) {
-  const q = String(inputText ?? '').trim()
-  return `${normalizeUrlBase(base)}/packed-notify?q=${encodeURIComponent(q)}`
+function normalizePacked(value) {
+  const packed = value && typeof value === 'object' ? value : {}
+  const branch = String(packed.branch || '')
+  return {
+    base: normalizeUrlBase(packed.base),
+    token: typeof packed.token === 'string' ? packed.token : '',
+    user: typeof packed.user === 'string' ? packed.user.trim().slice(0, 80) : '',
+    branch: packedBranchName(branch) ? branch : '',
+  }
+}
+
+function packedFromParsed(parsed) {
+  const saved = parsed?.packed && typeof parsed.packed === 'object' ? parsed.packed : {}
+  let base = saved.base
+  if (!base && Array.isArray(parsed?.actions)) {
+    const raw = parsed.actions.find(action => action && (action.id === 'packed' || action.kind === 'openUrl' || action.kind === 'packedNotify'))
+    if (raw?.url) base = raw.url
+  }
+  return normalizePacked({ base, token: saved.token, user: saved.user, branch: saved.branch })
+}
+
+function viewState(state) {
+  const packed = normalizePacked(state?.packed)
+  return {
+    ...state,
+    packed: {
+      base: packed.base,
+      user: packed.user,
+      signedIn: Boolean(packed.token),
+      branch: packed.branch,
+      branchName: packedBranchName(packed.branch),
+    },
+  }
+}
+
+function orderWho(order) {
+  return [order?.customer, order?.pickupNumber].map(part => String(part || '').trim()).filter(Boolean).join(' · ')
+}
+
+function packedResultText(kind, order) {
+  const lead = {
+    sent: 'ส่งแล้ว',
+    already: 'แจ้งลูกค้าแล้ว ห้ามแจ้งซ้ำ',
+    skipped: 'แพ็คแล้ว · ไม่ได้แจ้ง LINE',
+    blockedLine: 'แพ็คแล้ว · ลูกค้าบล็อก LINE',
+  }[kind] || ''
+  const who = orderWho(order)
+  return who ? `${lead} · ${who}` : lead
+}
+
+function packedChoiceLabel(order) {
+  const method = order?.shipMethod === 'รับเอง' ? 'มารับเอง' : String(order?.shipMethod || '').trim()
+  const pickup = String(order?.pickupNumber || '').trim()
+  const id = String(order?.id || '').trim()
+  return [id, pickup && pickup !== id ? pickup : '', order?.customer, order?.date, method].map(part => String(part || '').trim()).filter(Boolean).join(' · ')
+}
+
+function latestPackedMatches(list) {
+  const seen = new Set()
+  const kept = []
+  for (const order of list) {
+    const key = String(order?.pickupNumber || '').trim().toUpperCase()
+    if (key) {
+      if (seen.has(key)) continue
+      seen.add(key)
+    }
+    kept.push(order)
+  }
+  return kept
+}
+
+function packedOrderDetail(order) {
+  const id = String(order?.id || '').trim()
+  const who = [order?.customer, order?.date].map(part => String(part || '').trim()).filter(Boolean).join(' · ')
+  const name = String(order?.line?.displayName || '').trim()
+  return [id, who, name ? `ส่งถึง ${name}` : ''].filter(Boolean).join('\n')
+}
+
+function packedDecision(matches) {
+  const list = latestPackedMatches(Array.isArray(matches) ? matches.filter(item => item && typeof item === 'object') : [])
+  if (!list.length) return { type: 'missing', message: 'ไม่พบออเดอร์' }
+  if (list.length > 1) return { type: 'choose', matches: list }
+  const order = list[0]
+  if (order.blockReason) return { type: 'blocked', order, message: String(order.blockReason) }
+  if (order.packedNotice === 'sent') {
+    const amount = Number(order.amount)
+    return {
+      type: 'already',
+      order,
+      message: packedResultText('already', order),
+      warn: {
+        title: 'แจ้งลูกค้าแล้ว ห้ามแจ้งซ้ำ',
+        titleTone: 'alert',
+        figure: String(order.pickupNumber || order.id || '').trim(),
+        ...(Number.isFinite(amount) ? { amount } : {}),
+        detail: packedOrderDetail(order),
+      },
+    }
+  }
+  if (order.canSend) return { type: 'send', order }
+  if (order.packedNotice === 'skipped') {
+    const kind = order.line?.kind === 'blocked' ? 'blockedLine' : 'skipped'
+    return { type: 'alreadySkipped', order, message: packedResultText(kind, order) }
+  }
+  if (order.canSkip) return { type: 'skip', order }
+  return { type: 'blocked', order, message: 'ส่งไม่ได้' }
+}
+
+function packedOutcomeText(action, result) {
+  if (!result?.ok) return String(result?.error || 'ส่งไม่สำเร็จ')
+  const order = result.order
+  if (action === 'send') return packedResultText(result.alreadySent ? 'already' : 'sent', order)
+  return packedResultText(order?.line?.kind === 'blocked' ? 'blockedLine' : 'skipped', order)
 }
 
 function validateAction(action) {
@@ -248,8 +373,8 @@ function validateAction(action) {
   if (typeof action.label !== 'string' || !action.label.trim()) return 'Label required'
   if (action.label.trim().length > MAX_LABEL) return 'Label too long'
   const kind = actionKind(action)
-  if (kind !== 'keys' && kind !== 'macro' && kind !== 'openUrl') return 'Unknown kind'
-  if (kind === 'openUrl') return null
+  if (kind !== 'keys' && kind !== 'macro' && kind !== 'packedNotify') return 'Unknown kind'
+  if (kind === 'packedNotify') return null
   if (kind === 'macro') {
     if (!Array.isArray(action.steps) || !action.steps.length) return 'At least one step required'
     try {
@@ -286,7 +411,7 @@ function normalizeAction(action, index) {
     kind,
     slot: normalizeSlot(action.slot, index),
   }
-  if (kind === 'openUrl') return { ...base, url: normalizeUrlBase(action.url) }
+  if (kind === 'packedNotify') return base
   if (kind === 'macro') {
     return { ...base, steps: action.steps.map(normalizeStep) }
   }
@@ -323,6 +448,13 @@ function normalizeActions(actions) {
     }
   }
   return assignSlots(out)
+}
+
+function withDefaultPacked(actions) {
+  if (actions.some(action => action.id === 'packed' || action.kind === 'packedNotify')) return actions
+  if (actions.length >= MAX_ACTIONS) return actions
+  const packed = defaultActions().find(action => action.id === 'packed')
+  return assignSlots([...actions, packed])
 }
 
 function toEvents(action) {
@@ -368,18 +500,33 @@ function formatPasteText(step, inputText) {
 }
 
 function promptMeta(action) {
-  if (action?.kind === 'openUrl') return { title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123 หรือ W006' }
+  if (action?.kind === 'packedNotify') {
+    return { large: true, accent: 'pack', title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123 หรือ W006' }
+  }
   const step = (action?.steps || []).find(item => item.type === 'pasteInput')
   if (!step) return { placeholder: 'Text to paste' }
+  const large = /^Q/i.test(step.prefix || '')
   if (step.prefix || step.digits) {
     const sample = formatPasteText(step, '454')
-    return { placeholder: `Number → ${sample}` }
+    return {
+      large,
+      accent: large ? 'quote' : '',
+      title: large ? 'เปิดใบเสนอ' : '',
+      placeholder: large ? sample : `Number → ${sample}`,
+    }
   }
   return { placeholder: 'Text to paste' }
 }
 
+function quotationPasteId(action, inputText) {
+  const step = (action?.steps || []).find(item => item.type === 'pasteInput')
+  if (!step) return ''
+  const id = formatPasteText(step, inputText).toUpperCase()
+  return /^Q[A-Z]\d{3,}$/.test(id) ? id : ''
+}
+
 function needsPrompt(action) {
-  if (action?.kind === 'openUrl') return true
+  if (action?.kind === 'packedNotify') return true
   return action?.kind === 'macro' && (action.steps || []).some(step => step.type === 'pasteInput')
 }
 
@@ -538,6 +685,7 @@ function applyInstallDefaults(parsed) {
       preferred: scalePanelWidth(previous.panel.preferred, fromColumns, toColumns, previous.panel.layout),
     },
     startWithWindows: previous.startWithWindows,
+    packed: previous.packed,
   }
 }
 
@@ -570,16 +718,21 @@ function mergeState(defaults, parsed) {
       arranging: locked ? false : Boolean(panelIn.arranging),
     },
     startWithWindows: parsed.startWithWindows !== false,
+    packed: packedFromParsed(parsed),
   }
 }
 
 function loadState(filePath) {
   const defaults = defaultState()
+  const read = parsed => {
+    const state = mergeState(defaults, parsed)
+    return { ...state, actions: withDefaultPacked(state.actions) }
+  }
   try {
-    return mergeState(defaults, JSON.parse(fs.readFileSync(filePath, 'utf8')))
+    return read(JSON.parse(fs.readFileSync(filePath, 'utf8')))
   } catch {
     try {
-      return mergeState(defaults, JSON.parse(fs.readFileSync(`${filePath}.bak`, 'utf8')))
+      return read(JSON.parse(fs.readFileSync(`${filePath}.bak`, 'utf8')))
     } catch {
       return defaults
     }
@@ -622,7 +775,16 @@ module.exports = {
   defaultTxtSteps,
   defaultQpSteps,
   formatPasteText,
-  openPackedUrl,
+  normalizeUrlBase,
+  normalizePacked,
+  packedBranchName,
+  packedFromParsed,
+  viewState,
+  packedResultText,
+  packedChoiceLabel,
+  packedDecision,
+  packedOutcomeText,
+  quotationPasteId,
   promptMeta,
   validateAction,
   normalizeActions,

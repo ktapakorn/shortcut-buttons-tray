@@ -3,17 +3,24 @@
 <head>
   <meta charset="utf-8" />
   <title>Shortcut Buttons</title>
-  <style>
+    <style>
     body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #f4f6f8; color: #111827; }
     main { padding: 16px; }
     h1 { font-size: 18px; margin: 0 0 12px; }
     .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
     .card { background: #fff; border: 1px solid #d1d5db; border-radius: 8px; padding: 10px; margin-bottom: 8px; }
     input[type="text"] { width: 160px; }
+    input[type="password"] { width: 140px; }
+    #packed-base { width: 220px; }
     input[type="number"] { width: 56px; }
     input[type="color"] { width: 36px; height: 28px; padding: 0; border: 0; background: none; }
     .seq { color: #4b5563; font-size: 12px; }
     .err { color: #b91c1c; min-height: 1.2em; }
+    #packed-status.bad { color: #b91c1c; font-weight: 700; }
+    #packed-branch { min-width: 180px; }
+    #packed-branch.need { border: 1px solid #b91c1c; }
+    #packed-branch-error { color: #b91c1c; font-weight: 700; }
+    #packed-branch-error:empty { display: none; }
     button { padding: 4px 8px; }
     .step { display: flex; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; }
   </style>
@@ -32,6 +39,28 @@
       <span>Layout</span>
       <label><input id="layout-2x2" name="layout" type="radio" value="2x2" /> 2 rows</label>
       <label><input id="layout-1x4" name="layout" type="radio" value="1x4" /> 1 row</label>
+    </div>
+    <div class="card" id="packed-card">
+      <div class="row"><b>แจ้งแพ็คเสร็จ</b> <span id="packed-status"></span></div>
+      <div class="row">
+        <label>สาขา
+          <select id="packed-branch" required>
+            <option value="">เลือกสาขา</option>
+            <option value="1">ผ้าใบราชวงศ์</option>
+            <option value="2">ราชวงศ์พัฒนา</option>
+            <option value="5">เซ็นทรัลแพค</option>
+          </select>
+        </label>
+        <span id="packed-branch-error"></span>
+      </div>
+      <div class="row">
+        <label>Server <input id="packed-base" type="text" spellcheck="false" /></label>
+      </div>
+      <div class="row">
+        <label>User <input id="packed-user" type="text" autocomplete="username" /></label>
+        <label>Password <input id="packed-pass" type="password" autocomplete="current-password" /></label>
+        <button id="packed-login" type="button">Login</button>
+      </div>
     </div>
     <p class="err" id="err"></p>
   </main>
@@ -131,6 +160,18 @@
       document.getElementById('startup').checked = state.startWithWindows
       document.getElementById('layout-2x2').checked = state.panel.layout !== '1x4'
       document.getElementById('layout-1x4').checked = state.panel.layout === '1x4'
+      const packed = state.packed || {}
+      const baseInput = document.getElementById('packed-base')
+      if (document.activeElement !== baseInput) baseInput.value = packed.base || 'https://qt.rcwos.com'
+      document.getElementById('packed-status').textContent = packed.signedIn
+        ? `signed in${packed.user ? ` as ${packed.user}` : ''}`
+        : 'not signed in'
+      document.getElementById('packed-status').classList.toggle('bad', false)
+      const branchSelect = document.getElementById('packed-branch')
+      if (document.activeElement !== branchSelect) branchSelect.value = packed.branch || ''
+      const branchMissing = !packed.branch
+      branchSelect.classList.toggle('need', branchMissing)
+      document.getElementById('packed-branch-error').textContent = branchMissing ? 'ต้องเลือกสาขา' : ''
       state.actions.forEach((action, index) => {
         const card = document.createElement('div')
         card.className = 'card'
@@ -141,13 +182,11 @@
             <label>Size <input type="number" min="8" max="48" value="${action.fontSize || 14}" data-i="${index}" data-f="fontSize" /></label>
             <label>Color <input type="color" value="${action.color || '#2563eb'}" data-i="${index}" data-f="color" /></label>
             <label><input type="checkbox" data-i="${index}" data-f="enabled" ${action.enabled ? 'checked' : ''} /> On</label>
-            ${action.kind === 'openUrl' ? '' : `<label><input type="checkbox" data-i="${index}" data-f="askInput" ${(action.steps || []).some(step => step.type === 'pasteInput') ? 'checked' : ''} /> Ask for input</label>`}
+            ${action.kind === 'packedNotify' ? '' : `<label><input type="checkbox" data-i="${index}" data-f="askInput" ${(action.steps || []).some(step => step.type === 'pasteInput') ? 'checked' : ''} /> Ask for input</label>`}
             <button data-i="${index}" data-a="del">Delete</button>
           </div>`
-        if (action.kind === 'openUrl') {
-          body += `<div class="row">
-            <label>URL <input type="text" value="${String(action.url || 'https://qt.rcwos.com').replace(/"/g, '&quot;')}" data-i="${index}" data-f="url" /></label>
-          </div>`
+        if (action.kind === 'packedNotify') {
+          body += `<div class="row"><span class="seq">Scan or type a bill. Marks it packed and notifies LINE when a chat is linked.</span></div>`
         } else if (action.kind === 'macro') {
           body += (action.steps || []).map((step, stepIndex) => `
             <div class="step">
@@ -302,6 +341,60 @@
     document.getElementById('startup').onchange = event => window.shortcuts.setStartWithWindows(event.target.checked)
     document.getElementById('layout-2x2').onchange = event => { if (event.target.checked) window.shortcuts.setLayout('2x2') }
     document.getElementById('layout-1x4').onchange = event => { if (event.target.checked) window.shortcuts.setLayout('1x4') }
+    async function loginPacked() {
+      const password = document.getElementById('packed-pass')
+      const status = document.getElementById('packed-status')
+      try {
+        const result = await window.shortcuts.loginPacked({
+          base: document.getElementById('packed-base').value,
+          username: document.getElementById('packed-user').value,
+          password: password.value,
+        })
+        password.value = ''
+        if (!result?.ok) {
+          status.textContent = result?.error || 'Login failed'
+          status.classList.add('bad')
+          showError(result?.error || 'Login failed')
+        } else {
+          status.classList.remove('bad')
+          showError('')
+        }
+      } catch (error) {
+        password.value = ''
+        const message = error?.message || 'Login failed'
+        status.textContent = message
+        status.classList.add('bad')
+        showError(message)
+      }
+    }
+
+    document.getElementById('packed-login').onclick = () => loginPacked()
+    document.getElementById('packed-branch').onchange = async event => {
+      const select = event.target
+      if (!select.value) {
+        select.classList.add('need')
+        document.getElementById('packed-branch-error').textContent = 'ต้องเลือกสาขา'
+        select.value = state?.packed?.branch || ''
+        return
+      }
+      try {
+        const result = await window.shortcuts.setPackedBranch(select.value)
+        if (!result?.ok) {
+          showError(result?.error || 'ต้องเลือกสาขา')
+          select.value = state?.packed?.branch || ''
+        } else {
+          showError('')
+        }
+      } catch (error) {
+        showError(error?.message || 'ต้องเลือกสาขา')
+        select.value = state?.packed?.branch || ''
+      }
+    }
+    document.getElementById('packed-card').addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.repeat) return
+      event.preventDefault()
+      loginPacked()
+    })
 
     window.addEventListener('keydown', event => {
       if (!rec) return

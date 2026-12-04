@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
-const { modifierReleaseEvents } = require('../src/main/config')
+const { modifierReleaseEvents, eraFromShownYear, typeYearText } = require('../src/main/config')
 
 const POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
 const SCRIPT = path.join(__dirname, '..', 'scripts', 'send-input.ps1')
@@ -58,6 +58,14 @@ test('helper getfg and modifier-up burst', async () => {
       events: modifierReleaseEvents().map(event => ({ vk: event.vk, up: event.up })),
     })
     assert.equal(sent.ok, true)
+    const cal = await helper.request({ id: 'cal', cmd: 'calendar' })
+    assert.equal(cal.ok, true)
+    const shown = Number(cal.year)
+    const ce = new Date().getFullYear()
+    assert.ok(shown === ce || shown === ce + 543, `Windows year ${shown}`)
+    const now = new Date()
+    const era = eraFromShownYear(shown, now)
+    assert.equal(typeYearText(-1, now, era), String(shown - 1))
   } finally {
     helper.close()
   }

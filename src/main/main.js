@@ -2,7 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const { spawn, execFile } = require('child_process')
 const { promisify } = require('util')
-const { app, BrowserWindow, Menu, Tray, ipcMain, dialog, nativeImage, screen, clipboard, shell } = require('electron')
+const { app, BrowserWindow, Menu, Tray, ipcMain, dialog, nativeImage, screen, clipboard } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const {
   MIN_WIDTH,
@@ -17,7 +17,14 @@ const {
   eraFromShownYear,
   needsPrompt,
   formatPasteText,
-  openPackedUrl,
+  normalizeUrlBase,
+  normalizePacked,
+  packedBranchName,
+  viewState,
+  packedChoiceLabel,
+  packedDecision,
+  packedOutcomeText,
+  quotationPasteId,
   promptMeta,
   swapSlots,
   modifierReleaseEvents,
@@ -38,8 +45,15 @@ let overlay = null
 let settingsWindow = null
 let promptWindow = null
 let promptResolve = null
+let promptHold = false
+let promptActionId = null
+let promptSwitch = null
 let promptMetaLast = { placeholder: 'Text to paste' }
+let packedWait = null
+let packedSession = 0
+let promptSeq = 0
 let tray = null
+let trayMenu = null
 let state = null
 let configPath = ''
 let helper = null
@@ -204,8 +218,13 @@ async function restoreTarget() {
   await pinOverlay()
 }
 
-function askText(meta) {
+function hidePrompt() {
+  if (promptWindow && !promptWindow.isDestroyed()) promptWindow.hide()
+}
+
+function askText(meta, hold) {
   if (promptResolve) return Promise.resolve(null)
+  promptHold = Boolean(hold)
   return new Promise(resolve => {
     promptResolve = resolve
     showPrompt(meta)
@@ -213,10 +232,92 @@ function askText(meta) {
 }
 
 function finishPrompt(text) {
-  if (promptWindow && !promptWindow.isDestroyed()) promptWindow.hide()
+  const hold = promptHold
+  promptHold = false
+  if (!hold && !promptSwitch) hidePrompt()
   const resolve = promptResolve
   promptResolve = null
   if (resolve) resolve(text)
+}
+
+function dismissPacked() {
+  packedSession += 1
+  const resolve = packedWait
+  packedWait = null
+  if (!promptSwitch) hidePrompt()
+  if (resolve) resolve({ type: 'dismiss' })
+}
+
+function handoffPrompt(id) {
+  const action = state.actions.find(item => item.id === id && item.enabled)
+  if (!action || !needsPrompt(action) || id === promptActionId) return false
+  promptSwitch = id
+  if (packedWait) dismissPacked()
+  else if (promptResolve) finishPrompt(null)
+  else {
+    promptSwitch = null
+    return false
+  }
+  return true
+}
+
+function jwtUser(token) {
+  try {
+    const part = String(token || '').split('.')[1]
+    if (!part) return ''
+    const json = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))
+    return String(json.displayName || json.user || '').trim().slice(0, 80)
+  } catch {
+    return ''
+  }
+}
+
+function clearPackedAuth() {
+  state.packed = { ...normalizePacked(state.packed), token: '', user: '' }
+  persist()
+  broadcast()
+}
+
+async function packedRequest(path, options = {}) {
+  const base = normalizeUrlBase(state.packed?.base)
+  let response
+  try {
+    response = await fetch(`${base}${path}`, {
+      method: options.method || 'GET',
+      headers: {
+        Authorization: `Bearer ${state.packed?.token || ''}`,
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: options.body,
+    })
+  } catch {
+    throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้')
+  }
+  if (response.status === 401) {
+    clearPackedAuth()
+    throw new Error('เซสชันหมดอายุ เปิด Settings แล้วเข้าสู่ระบบอีกครั้ง')
+  }
+  const body = await response.json().catch(() => null)
+  if (!response.ok && (!body || body.ok !== false)) throw new Error('ส่งไม่สำเร็จ')
+  return body
+}
+
+function packedBranch() {
+  return packedBranchName(state.packed?.branch) ? state.packed.branch : ''
+}
+
+async function packedGet(query) {
+  const branch = encodeURIComponent(packedBranch())
+  const body = await packedRequest(`/api/packed-notify?q=${encodeURIComponent(String(query).trim())}&branch=${branch}`)
+  return body || { matches: [] }
+}
+
+async function packedPost(quotationId, action) {
+  const body = await packedRequest('/api/packed-notify', {
+    method: 'POST',
+    body: JSON.stringify({ quotationId, action, resend: false, branch: packedBranch() }),
+  })
+  return body || { ok: false, error: 'ส่งไม่สำเร็จ' }
 }
 
 async function sendKeys(hold, tap) {
@@ -248,27 +349,348 @@ async function runMacro(action, inputText) {
   }
 }
 
-async function runAction(id) {
-  if (state.panel.arranging) return { ok: false, error: 'Arranging' }
-  const action = state.actions.find(item => item.id === id && item.enabled)
-  if (!action) return noteError('Unknown action')
-  if (action.kind === 'openUrl') {
-    try {
-      const inputText = await askText(promptMeta(action))
-      if (inputText == null || !String(inputText).trim()) return { ok: false, error: 'Cancelled' }
-      await shell.openExternal(openPackedUrl(action.url, inputText))
+function deliverToPrompt(send) {
+  const seq = ++promptSeq
+  const deliver = () => {
+    if (seq !== promptSeq || !promptWindow || promptWindow.isDestroyed()) return
+    send()
+  }
+  if (promptWindow.webContents.isLoading()) promptWindow.webContents.once('did-finish-load', deliver)
+  else deliver()
+}
+
+function placePrompt(width, height) {
+  const cursor = screen.getCursorScreenPoint()
+  const area = screen.getDisplayNearestPoint(cursor).workArea
+  const wasResizable = promptWindow.isResizable()
+  promptWindow.setResizable(true)
+  promptWindow.setMinimumSize(width, height)
+  promptWindow.setMaximumSize(width, height)
+  promptWindow.setBounds({
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) / 2),
+    width,
+    height,
+  })
+  promptWindow.setResizable(wasResizable)
+}
+
+function raisePrompt() {
+  if (!promptWindow || promptWindow.isDestroyed()) return
+  promptWindow.setAlwaysOnTop(true, 'screen-saver')
+  if (!promptWindow.isVisible()) promptWindow.show()
+  promptWindow.moveTop()
+  promptWindow.focus()
+}
+
+function sendPromptView(view) {
+  ensurePromptWindow(view.title || view.text || 'แจ้งแพ็คเสร็จ')
+  deliverToPrompt(() => {
+    const wide = view.mode === 'warn' || view.mode === 'choose'
+    if (view.mode === 'login') placePrompt(720, 360)
+    else if (wide) placePrompt(720, 520)
+    else if (promptMetaLast.large) placePrompt(720, 360)
+    else placePrompt(420, 200)
+    raisePrompt()
+    promptWindow.webContents.send('prompt:view', view)
+  })
+}
+
+function waitPacked(view) {
+  sendPromptView(view)
+  return new Promise(resolve => {
+    packedWait = resolve
+  })
+}
+
+async function showPackedResult(text, tone) {
+  await waitPacked({ mode: 'result', text, tone, hint: 'กด End เพื่อปิด' })
+  if (!promptSwitch) hidePrompt()
+}
+
+function lineRecipient(order) {
+  const name = String(order?.line?.displayName || '').trim()
+  return name ? `ส่งถึง ${name}` : ''
+}
+
+function packedShownDetail(order) {
+  const id = String(order?.id || '').trim()
+  const who = [order?.customer, order?.date].map(part => String(part || '').trim()).filter(Boolean).join(' · ')
+  return [id, who, lineRecipient(order)].filter(Boolean).join('\n')
+}
+
+async function showOrderResult(title, tone, order) {
+  if (!order?.id && !order?.pickupNumber) {
+    await showPackedResult(title, tone)
+    return
+  }
+  await showWarn({
+    title,
+    titleTone: tone === 'error' ? 'alert' : '',
+    figure: String(order.pickupNumber || '').trim(),
+    amount: formatBaht(order.amount),
+    detail: packedShownDetail(order),
+  })
+}
+
+function formatBaht(amount) {
+  const value = Number(amount)
+  if (!Number.isFinite(value)) return ''
+  return `${value.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`
+}
+
+async function showWarn(warn) {
+  await waitPacked({
+    mode: 'warn',
+    title: warn.title,
+    titleTone: warn.titleTone || '',
+    figure: warn.figure || '',
+    amount: warn.amount || '',
+    detail: warn.detail || '',
+    hint: 'กด End หรือ Enter เพื่อปิด',
+  })
+  if (!promptSwitch) hidePrompt()
+}
+
+async function signInPacked(input) {
+  const base = normalizeUrlBase(input?.base)
+  const username = String(input?.username || '').trim()
+  const password = String(input?.password || '')
+  if (!username || !password) return { ok: false, error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' }
+  let response
+  try {
+    response = await fetch(`${base}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    })
+  } catch {
+    return { ok: false, error: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' }
+  }
+  const body = await response.json().catch(() => null)
+  if (!response.ok || !body?.token) return { ok: false, error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' }
+  state.packed = normalizePacked({ ...state.packed, base, token: body.token, user: jwtUser(body.token) })
+  persist()
+  broadcast()
+  return { ok: true, user: state.packed.user }
+}
+
+async function ensureSignedIn(meta) {
+  let error = ''
+  let username = ''
+  let base = state.packed?.base || ''
+  while (!state.packed?.token) {
+    const answer = await waitPacked({
+      mode: 'login',
+      accent: meta?.accent || '',
+      banner: meta?.title || '',
+      title: 'ยังไม่ได้เข้าสู่ระบบ',
+      titleTone: 'alert',
+      branchName: meta?.accent === 'pack' ? packedBranchName(state.packed?.branch) : '',
+      base,
+      username,
+      error,
+    })
+    if (!answer || answer.type !== 'login') return false
+    base = String(answer.base || base)
+    username = String(answer.username || '')
+    const result = await signInPacked(answer)
+    if (!result.ok) error = result.error || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'
+  }
+  return true
+}
+
+async function existingSale(quotationId) {
+  if (!quotationId || !state.packed?.token) return null
+  try {
+    const sale = await packedRequest(`/api/quotation/${encodeURIComponent(quotationId)}/sabuysoft-sale`)
+    if (sale?.checked && sale.converted && sale.billNumber) return sale
+  } catch { /* unread or offline: open the quotation */ }
+  return null
+}
+
+async function presentPacked(decision, query) {
+  if (decision.type === 'choose') {
+    const answer = await waitPacked({
+      mode: 'choose',
+      text: 'มีหลายออเดอร์ เลือกใบที่ต้องการ',
+      hint: 'กด End เพื่อปิด',
+      choices: decision.matches.map(order => ({ id: order.id, label: packedChoiceLabel(order) })),
+    })
+    if (answer.type !== 'choice') return { ok: false, error: 'Cancelled' }
+    const order = decision.matches.find(item => item.id === answer.id)
+    if (!order) {
+      await showPackedResult('ไม่พบออเดอร์', 'error')
+      return noteError('ไม่พบออเดอร์')
+    }
+    return presentPacked(packedDecision([order]), query)
+  }
+  if (decision.type === 'send' || decision.type === 'skip') {
+    const session = packedSession
+    sendPromptView({ mode: 'working', text: 'กำลังส่ง...' })
+    const pendingDismiss = new Promise(resolve => {
+      packedWait = resolve
+    })
+    const posted = await Promise.race([
+      packedPost(decision.order.id, decision.type).then(
+        value => ({ type: 'posted', value }),
+        error => ({ type: 'error', error }),
+      ),
+      pendingDismiss,
+    ])
+    if (posted.type === 'dismiss' || session !== packedSession) return { ok: false, error: 'Cancelled' }
+    packedWait = null
+    if (posted.type === 'error') {
+      await showOrderResult(posted.error.message || 'ส่งไม่สำเร็จ', 'error', decision.order)
+      return noteError(posted.error.message)
+    }
+    if (posted.value?.ok && decision.type === 'send' && !posted.value.alreadySent) {
+      const order = posted.value.order || {}
+      await showWarn({
+        title: 'ส่งให้ลูกค้าแล้ว',
+        figure: String(order.pickupNumber || order.id || '').trim(),
+        amount: formatBaht(order.amount),
+        detail: packedShownDetail(order),
+      })
       lastError = ''
       updateTray()
       return { ok: true }
-    } catch (error) {
-      return noteError(error.message)
     }
+    if (posted.value?.alreadySent) {
+      const order = posted.value.order || decision.order || {}
+      await showWarn({
+        title: 'แจ้งลูกค้าแล้ว ห้ามแจ้งซ้ำ',
+        titleTone: 'alert',
+        figure: String(order.pickupNumber || order.id || '').trim(),
+        amount: formatBaht(order.amount),
+        detail: packedShownDetail(order),
+      })
+      lastError = ''
+      updateTray()
+      return { ok: true }
+    }
+    const text = packedOutcomeText(decision.type, posted.value)
+    await showOrderResult(text, posted.value?.ok ? 'ok' : 'error', posted.value?.order || decision.order)
+    if (!posted.value?.ok) return noteError(text)
+    lastError = ''
+    updateTray()
+    return { ok: true }
   }
+  if (decision.type === 'already') {
+    const warn = decision.warn || {
+      title: 'แจ้งลูกค้าแล้ว ห้ามแจ้งซ้ำ',
+      titleTone: 'alert',
+      figure: decision.order?.pickupNumber || decision.order?.id || '',
+      detail: packedShownDetail(decision.order),
+    }
+    await showWarn({
+      ...warn,
+      titleTone: 'alert',
+      amount: formatBaht(warn.amount),
+    })
+    lastError = ''
+    updateTray()
+    return { ok: true }
+  }
+  const tone = decision.type === 'blocked' || decision.type === 'missing' ? 'error' : 'ok'
+  const message = decision.type === 'missing' ? `ไม่พบออเดอร์ ${query}`.trim() : decision.message
+  await showOrderResult(message, tone, decision.order)
+  if (tone === 'error') return noteError(message)
+  lastError = ''
+  updateTray()
+  return { ok: true }
+}
+
+async function runPacked() {
+  if (!state.packed?.token) {
+    const signedIn = await ensureSignedIn(promptMeta({ kind: 'packedNotify' }))
+    if (!signedIn) return { ok: false, error: 'Not signed in' }
+  }
+  if (!packedBranch()) {
+    const meta = promptMeta({ kind: 'packedNotify' })
+    promptMetaLast = meta
+    await waitPacked({
+      mode: 'result',
+      text: 'ต้องเลือกสาขาใน Settings ก่อน',
+      tone: 'error',
+      hint: 'กด End เพื่อปิด',
+      accent: 'pack',
+      large: true,
+      banner: meta.title,
+      branchName: '',
+    })
+    if (!promptSwitch) hidePrompt()
+    return { ok: false, error: 'Branch required' }
+  }
+  const inputText = await askText(promptMeta({ kind: 'packedNotify' }), true)
+  if (inputText == null || !String(inputText).trim()) {
+    if (!promptSwitch) hidePrompt()
+    return { ok: false, error: 'Cancelled' }
+  }
+  const query = String(inputText).trim()
+  const session = packedSession
+  sendPromptView({ mode: 'working', text: 'กำลังค้นหา...' })
+  const pendingDismiss = new Promise(resolve => {
+    packedWait = resolve
+  })
+  const lookup = await Promise.race([
+    packedGet(query).then(
+      value => ({ type: 'lookup', value }),
+      error => ({ type: 'error', error }),
+    ),
+    pendingDismiss,
+  ])
+  if (lookup.type === 'dismiss' || session !== packedSession) return { ok: false, error: 'Cancelled' }
+  packedWait = null
+  if (lookup.type === 'error') {
+    await showPackedResult(lookup.error.message || 'ส่งไม่สำเร็จ', 'error')
+    return noteError(lookup.error.message)
+  }
+  return presentPacked(packedDecision(lookup.value?.matches), query)
+}
+
+async function runAction(id) {
+  if (state.panel.arranging) return { ok: false, error: 'Arranging' }
+  if (promptResolve || packedWait || promptActionId) {
+    if (handoffPrompt(id)) return { ok: true }
+    raisePrompt()
+    return { ok: false, error: 'Busy' }
+  }
+  const action = state.actions.find(item => item.id === id && item.enabled)
+  if (!action) return noteError('Unknown action')
+  promptActionId = action.kind === 'packedNotify' || needsPrompt(action) ? id : null
   try {
+    if (action.kind === 'packedNotify') return await runPacked(action)
     let inputText = ''
     if (needsPrompt(action)) {
-      inputText = await askText(promptMeta(action))
+      const meta = promptMeta(action)
+      if (meta.accent === 'quote' && !state.packed?.token) {
+        const signedIn = await ensureSignedIn(meta)
+        if (!signedIn) return { ok: false, error: 'Not signed in' }
+      }
+      inputText = await askText(meta)
       if (inputText == null) return { ok: false, error: 'Cancelled' }
+      const quoteId = quotationPasteId(action, inputText)
+      if (quoteId && !state.packed?.token) {
+        const signedIn = await ensureSignedIn(meta)
+        if (!signedIn) return { ok: false, error: 'Not signed in' }
+      }
+      if (quoteId && state.packed?.token) {
+        sendPromptView({ mode: 'working', text: 'กำลังตรวจบิลขาย...' })
+        const sale = await existingSale(quoteId)
+        if (sale) {
+          const detail = [quoteId, sale.customer].filter(Boolean).join(' · ')
+          await showWarn({
+            title: 'เปิดบิลขายแล้ว',
+            titleTone: 'alert',
+            figure: String(sale.billNumber),
+            amount: formatBaht(sale.amount),
+            detail,
+          })
+          return { ok: false, error: 'Sale bill exists' }
+        }
+        hidePrompt()
+      }
     }
     await restoreTarget()
     if (needsPrompt(action)) {
@@ -289,6 +711,11 @@ async function runAction(id) {
     try { await sendEvents(modifierReleaseEvents()) } catch { startHelper() }
     await pinOverlay()
     return noteError(error.message)
+  } finally {
+    const next = promptSwitch
+    promptSwitch = null
+    promptActionId = null
+    if (next) void runAction(next)
   }
 }
 
@@ -380,28 +807,27 @@ function iconImage() {
 }
 
 function broadcast() {
+  const view = viewState(state)
   for (const win of [overlay, settingsWindow, promptWindow]) {
-    if (win && !win.isDestroyed()) win.webContents.send('state', state)
+    if (win && !win.isDestroyed()) win.webContents.send('state', view)
   }
   updateTray()
 }
 
-function showPrompt(meta) {
-  promptMetaLast = meta || { placeholder: 'Text to paste' }
-  const title = promptMetaLast.title || 'Paste text'
-  if (promptWindow && !promptWindow.isDestroyed()) {
-    promptWindow.setTitle(title)
-    promptWindow.show()
-    promptWindow.focus()
-    promptWindow.webContents.send('prompt:reset', promptMetaLast)
-    return
-  }
-  promptWindow = new BrowserWindow({
-    width: 420,
-    height: title === 'Paste text' ? 120 : 150,
+function promptChrome(title) {
+  return {
+    width: 720,
+    height: 280,
     title,
+    frame: false,
+    transparent: false,
     show: false,
     alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
     backgroundColor: '#f4f6f8',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -409,20 +835,48 @@ function showPrompt(meta) {
       nodeIntegration: false,
       sandbox: false,
     },
-  })
-  promptWindow.loadFile(path.join(__dirname, '..', 'renderer', 'prompt.html'))
-  promptWindow.once('ready-to-show', () => {
-    const buf = promptWindow.getNativeWindowHandle()
-    promptHwnd = Number(process.arch === 'x64' ? buf.readBigUInt64LE(0) : buf.readUInt32LE(0))
-    promptWindow.show()
-    promptWindow.focus()
-    promptWindow.webContents.send('prompt:reset', promptMetaLast)
-  })
+  }
+}
+
+function bindPromptWindow() {
   promptWindow.on('close', event => {
     if (!app.isQuitting) {
       event.preventDefault()
-      finishPrompt(null)
+      promptHold = false
+      if (packedWait) dismissPacked()
+      else finishPrompt(null)
+      hidePrompt()
     }
+  })
+}
+
+function ensurePromptWindow(title) {
+  const nextTitle = title || 'แจ้งแพ็คเสร็จ'
+  if (promptWindow && !promptWindow.isDestroyed()) {
+    promptWindow.setTitle(nextTitle)
+    return
+  }
+  promptWindow = new BrowserWindow(promptChrome(nextTitle))
+  promptWindow.setAlwaysOnTop(true, 'screen-saver')
+  const buf = promptWindow.getNativeWindowHandle()
+  promptHwnd = Number(process.arch === 'x64' ? buf.readBigUInt64LE(0) : buf.readUInt32LE(0))
+  promptWindow.loadFile(path.join(__dirname, '..', 'renderer', 'prompt.html'))
+  bindPromptWindow()
+}
+
+function showPrompt(meta) {
+  promptMetaLast = meta || { placeholder: 'Text to paste' }
+  const title = promptMetaLast.title || 'Paste text'
+  ensurePromptWindow(title)
+  deliverToPrompt(() => {
+    if (promptMetaLast.large) placePrompt(720, 360)
+    else placePrompt(420, 150)
+    raisePrompt()
+    promptWindow.webContents.send('prompt:reset', {
+      ...promptMetaLast,
+      signedInAs: state.packed?.user || '',
+      branchName: promptMetaLast.accent === 'pack' ? packedBranchName(state.packed?.branch) : '',
+    })
   })
 }
 
@@ -465,6 +919,12 @@ function createOverlay() {
   })
   overlay.on('moved', capturePreferred)
   overlay.on('resized', capturePreferred)
+}
+
+function showButtons() {
+  if (!overlay || overlay.isDestroyed()) return
+  if (!state.panel.visible) setVisible(true)
+  pinOverlay()
 }
 
 function showSettings() {
@@ -597,7 +1057,7 @@ function checkForUpdatesFromMenu() {
 function updateTray() {
   if (!tray) return
   tray.setToolTip(lastError ? `Shortcut Buttons: ${lastError}` : 'RCW Shortcut Buttons')
-  tray.setContextMenu(Menu.buildFromTemplate([
+  trayMenu = Menu.buildFromTemplate([
     {
       label: state.panel.visible ? 'Hide Buttons' : 'Show Buttons',
       click: () => setVisible(!state.panel.visible),
@@ -647,11 +1107,11 @@ function updateTray() {
         app.quit()
       },
     },
-  ]))
+  ])
 }
 
 function wireIpc() {
-  ipcMain.handle('state:get', () => state)
+  ipcMain.handle('state:get', () => viewState(state))
   ipcMain.handle('actions:save', (_event, actions) => {
     const previous = state.actions
     state.actions = normalizeActions(actions)
@@ -660,7 +1120,7 @@ function wireIpc() {
     if (resized) applyBounds()
     applyLock()
     broadcast()
-    return state
+    return viewState(state)
   })
   ipcMain.handle('action:run', (_event, id) => runAction(id))
   ipcMain.handle('slots:swap', (_event, fromSlot, toSlot) => {
@@ -670,11 +1130,11 @@ function wireIpc() {
     persist()
     if (resized) applyBounds()
     broadcast()
-    return state
+    return viewState(state)
   })
   ipcMain.handle('panel:arrange', (_event, arranging) => {
     setArranging(arranging)
-    return state
+    return viewState(state)
   })
   ipcMain.handle('prompt:submit', (_event, text) => {
     finishPrompt(typeof text === 'string' ? text : '')
@@ -684,22 +1144,54 @@ function wireIpc() {
     finishPrompt(null)
     return { ok: true }
   })
+  ipcMain.handle('prompt:dismiss', () => {
+    dismissPacked()
+    return { ok: true }
+  })
+  ipcMain.handle('prompt:choose', (_event, id) => {
+    const resolve = packedWait
+    packedWait = null
+    if (resolve) resolve({ type: 'choice', id: String(id || '') })
+    return { ok: true }
+  })
+  ipcMain.handle('prompt:login', (_event, input) => {
+    const resolve = packedWait
+    packedWait = null
+    if (resolve) {
+      resolve({
+        type: 'login',
+        base: input?.base,
+        username: input?.username,
+        password: input?.password,
+      })
+    }
+    return { ok: true }
+  })
+  ipcMain.handle('packed:login', async (_event, input) => signInPacked(input))
+  ipcMain.handle('packed:branch', (_event, branch) => {
+    const next = normalizePacked({ ...state.packed, branch })
+    if (!next.branch) return { ok: false, error: 'ต้องเลือกสาขา' }
+    state.packed = next
+    persist()
+    broadcast()
+    return { ok: true }
+  })
   ipcMain.handle('panel:lock', (_event, locked) => {
     setLocked(locked)
-    return state
+    return viewState(state)
   })
   ipcMain.handle('panel:visible', (_event, visible) => {
     setVisible(visible)
-    return state
+    return viewState(state)
   })
   ipcMain.handle('panel:layout', (_event, layout) => {
     setLayout(layout)
-    return state
+    return viewState(state)
   })
   ipcMain.handle('startup:set', async (_event, enabled) => {
     await setStartup(enabled)
     broadcast()
-    return state
+    return viewState(state)
   })
 }
 
@@ -734,7 +1226,11 @@ app.whenReady().then(async () => {
   state = loadState(configPath)
   startHelper()
   tray = new Tray(iconImage())
-  tray.on('click', showSettings)
+  tray.on('click', showButtons)
+  tray.on('double-click', showButtons)
+  tray.on('right-click', () => {
+    if (trayMenu) tray.popUpContextMenu(trayMenu)
+  })
   wireIpc()
   createOverlay()
   updateTray()

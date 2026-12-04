@@ -26,6 +26,8 @@ public static class SendInputHelper {
   public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr value);
   [DllImport("user32.dll")]
   public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetDateFormat(uint locale, uint flags, IntPtr date, string format, System.Text.StringBuilder sb, int cch);
 
   [StructLayout(LayoutKind.Sequential)]
   public struct INPUT { public uint type; public InputUnion u; }
@@ -48,8 +50,26 @@ public static class SendInputHelper {
       || (vk >= 0xA0 && vk <= 0xA5);
   }
 
+  public static int DisplayYear() {
+    var sb = new System.Text.StringBuilder(16);
+    if (GetDateFormat(0x400, 0, IntPtr.Zero, "yyyy", sb, sb.Capacity) <= 0)
+      throw new Exception("No display year");
+    var western = new System.Text.StringBuilder();
+    foreach (var ch in sb.ToString()) {
+      if (ch >= '\u0E50' && ch <= '\u0E59') western.Append((char)('0' + (ch - '\u0E50')));
+      else western.Append(ch);
+    }
+    int year;
+    if (!int.TryParse(western.ToString(), out year)) throw new Exception("Bad display year");
+    return year;
+  }
+
   public static void Send(ushort[] vks, bool[] ups) {
-    EnsureEnglish();
+    Send(vks, ups, true);
+  }
+
+  public static void Send(ushort[] vks, bool[] ups, bool ensureEnglish) {
+    if (ensureEnglish) EnsureEnglish();
     int cb = Marshal.SizeOf(typeof(INPUT));
     bool altDown = false;
     for (int i = 0; i < vks.Length; i++) {
@@ -147,11 +167,19 @@ while ($true) {
       Write-Reply @{ id = $id; ok = $true }
       continue
     }
+    if ($cmd -eq 'calendar') {
+      try {
+        Write-Reply @{ id = $id; ok = $true; year = [SendInputHelper]::DisplayYear() }
+      } catch {
+        Write-Reply @{ id = $id; ok = $false; error = [string]$_.Exception.Message }
+      }
+      continue
+    }
     $events = @($msg.events)
     if ($events.Count -eq 0) { throw 'Empty event list' }
     $vks = [uint16[]]@($events | ForEach-Object { [uint16]$_.vk })
     $ups = [bool[]]@($events | ForEach-Object { [bool]$_.up })
-    [SendInputHelper]::Send($vks, $ups)
+    [SendInputHelper]::Send($vks, $ups, -not ($msg.raw -eq $true))
     Write-Reply @{ id = $id; ok = $true }
   } catch {
     try { [SendInputHelper]::ReleaseMods() } catch { }

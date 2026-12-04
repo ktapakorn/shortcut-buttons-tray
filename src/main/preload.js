@@ -12,6 +12,11 @@ contextBridge.exposeInMainWorld('shortcuts', {
   setStartWithWindows: enabled => ipcRenderer.invoke('startup:set', enabled),
   submitPrompt: text => ipcRenderer.invoke('prompt:submit', text),
   cancelPrompt: () => ipcRenderer.invoke('prompt:cancel'),
+  dismissPrompt: () => ipcRenderer.invoke('prompt:dismiss'),
+  choosePacked: id => ipcRenderer.invoke('prompt:choose', id),
+  submitLogin: input => ipcRenderer.invoke('prompt:login', input),
+  loginPacked: input => ipcRenderer.invoke('packed:login', input),
+  setPackedBranch: branch => ipcRenderer.invoke('packed:branch', branch),
   onState: callback => {
     const listener = (_event, payload) => callback(payload)
     ipcRenderer.on('state', listener)
@@ -21,5 +26,10 @@ contextBridge.exposeInMainWorld('shortcuts', {
     const listener = (_event, meta) => callback(meta)
     ipcRenderer.on('prompt:reset', listener)
     return () => ipcRenderer.removeListener('prompt:reset', listener)
+  },
+  onPromptView: callback => {
+    const listener = (_event, view) => callback(view)
+    ipcRenderer.on('prompt:view', listener)
+    return () => ipcRenderer.removeListener('prompt:view', listener)
   },
 })

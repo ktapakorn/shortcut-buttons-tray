@@ -10,7 +10,12 @@ const {
   defaultActions,
   defaultQpSteps,
   formatPasteText,
-  openPackedUrl,
+  viewState,
+  normalizePacked,
+  packedDecision,
+  packedOutcomeText,
+  packedChoiceLabel,
+  quotationPasteId,
   promptMeta,
   MAX_LABEL,
   DEFAULT_COLOR,
@@ -56,12 +61,12 @@ test('defaults match the current till setup', () => {
   assert.equal(defaultState().panel.layout, '1x4')
   assert.equal(defaultState().panel.preferred.width, 450)
   const packed = actions.find(action => action.id === 'packed')
-  assert.equal(packed.kind, 'openUrl')
-  assert.equal(packed.url, 'https://qt.rcwos.com')
+  assert.equal(packed.kind, 'packedNotify')
+  assert.equal(packed.url, undefined)
   assert.equal(needsPrompt(packed), true)
-  assert.deepEqual(promptMeta(packed), { title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123 หรือ W006' })
-  assert.equal(openPackedUrl(packed.url, 'W006'), 'https://qt.rcwos.com/packed-notify?q=W006')
-  assert.equal(openPackedUrl(packed.url, '454'), 'https://qt.rcwos.com/packed-notify?q=454')
+  assert.deepEqual(promptMeta(packed), { large: true, accent: 'pack', title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123 หรือ W006' })
+  assert.equal(defaultState().packed.base, 'https://qt.rcwos.com')
+  assert.equal(defaultState().packed.token, '')
 })
 
 test('ask-for-input adds a paste step and removing it clears the prompt', () => {
@@ -92,6 +97,11 @@ test('QP paste pads to 6 digits then adds prefix', () => {
   assert.equal(formatPasteText(step, ' 4-5-4 '), 'QP000454')
   assert.equal(formatPasteText({ type: 'pasteInput' }, 'hello'), 'hello')
   assert.match(promptMeta({ kind: 'macro', steps: [step] }).placeholder, /QP000454/)
+  assert.equal(promptMeta({ kind: 'macro', steps: [step] }).large, true)
+  assert.equal(promptMeta({ kind: 'macro', steps: [step] }).title, 'เปิดใบเสนอ')
+  assert.equal(promptMeta({ kind: 'macro', steps: [step] }).accent, 'quote')
+  assert.equal(quotationPasteId({ steps: [step] }, '454'), 'QP000454')
+  assert.equal(quotationPasteId({ steps: [{ type: 'pasteInput' }] }, 'hello'), '')
 })
 
 test('rejects a ninth button and grows the grid at five', () => {
@@ -262,12 +272,89 @@ test('reinstall keeps panel position and replaces the button recipes', () => {
   assert.equal(fresh.panel.preferred.x, null)
 })
 
-test('saved shorter config is not rewritten with extra defaults', () => {
+test('reinstall keeps the packed login and drops the old browser button', () => {
+  const next = applyInstallDefaults({
+    actions: [{ id: 'packed', label: 'แจ้งแพ็คเสร็จ', kind: 'openUrl', url: 'https://shop.example.com/packed-notify', slot: 4 }],
+    packed: { base: 'https://shop.example.com', token: 'till-token', user: 'แพ็ค' },
+    panel: { layout: '1x4', preferred: { x: 12, y: 24, width: 450, height: 81 } },
+    startWithWindows: true,
+  })
+  assert.equal(next.actions.find(action => action.id === 'packed').kind, 'packedNotify')
+  assert.equal(next.packed.token, 'till-token')
+  assert.equal(next.packed.user, 'แพ็ค')
+  assert.equal(next.packed.base, 'https://shop.example.com')
+  assert.equal(viewState(next).packed.token, undefined)
+  assert.equal(viewState(next).packed.signedIn, true)
+})
+
+test('packed branch is required and named', () => {
+  assert.equal(normalizePacked({ branch: '2' }).branch, '2')
+  assert.equal(normalizePacked({ branch: '9' }).branch, '')
+  assert.equal(normalizePacked({}).branch, '')
+  const view = viewState({ packed: { branch: '5', token: 'till-token', user: 'แพ็ค' } })
+  assert.equal(view.packed.branch, '5')
+  assert.equal(view.packed.branchName, 'เซ็นทรัลแพค')
+  assert.equal(view.packed.token, undefined)
+})
+
+test('old packed url becomes the api origin', () => {
   const merged = mergeState(defaultState(), {
+    actions: [{ id: 'packed', label: 'แจ้งแพ็คเสร็จ', kind: 'openUrl', url: 'http://till.local/packed-notify?q=1', slot: 4 }],
+  })
+  assert.equal(merged.actions[0].kind, 'packedNotify')
+  assert.equal(merged.packed.base, 'http://till.local')
+  assert.equal(merged.packed.token, '')
+})
+
+test('packed decision sends, skips, or asks when several match', () => {
+  const linked = { id: 'QW000123', customer: 'สมชาย', pickupNumber: 'W006', canSend: true, line: { kind: 'ready' } }
+  assert.equal(packedDecision([]).type, 'missing')
+  assert.equal(packedDecision([]).message, 'ไม่พบออเดอร์')
+  assert.equal(packedDecision([linked]).type, 'send')
+  assert.equal(packedDecision([{ ...linked, packedNotice: 'sent' }]).type, 'already')
+  for (const scan of [2, 3, 4]) {
+    const later = packedDecision([{ ...linked, packedNotice: 'sent' }])
+    assert.equal(later.type, 'already', `scan ${scan}`)
+    assert.equal(later.message, 'แจ้งลูกค้าแล้ว ห้ามแจ้งซ้ำ · สมชาย · W006')
+    assert.deepEqual(later.warn, {
+      title: 'แจ้งลูกค้าแล้ว ห้ามแจ้งซ้ำ',
+      titleTone: 'alert',
+      figure: 'W006',
+      detail: 'QW000123\nสมชาย',
+    })
+  }
+  assert.equal(packedDecision([{ id: 'QW1', blockReason: 'ยังไม่ชำระเงิน', canSend: false }]).type, 'blocked')
+  assert.equal(packedDecision([{ id: 'QW1', canSkip: true, line: { kind: 'none' } }]).type, 'skip')
+  const skipped = packedDecision([{ id: 'QW1', customer: 'เอ', pickupNumber: 'P1', packedNotice: 'skipped', canSend: false, line: { kind: 'blocked' } }])
+  assert.equal(skipped.type, 'alreadySkipped')
+  assert.equal(skipped.message, 'แพ็คแล้ว · ลูกค้าบล็อก LINE · เอ · P1')
+  const choose = packedDecision([linked, { ...linked, id: 'QW000124', pickupNumber: 'P006' }])
+  assert.equal(choose.type, 'choose')
+  assert.equal(choose.matches.length, 2)
+  const duplicate = packedDecision([
+    { ...linked, id: 'NEW', customer: 'ใหม่', date: '04/12/2026' },
+    { ...linked, id: 'OLD', customer: 'เก่า', date: '01/12/2026' },
+  ])
+  assert.equal(duplicate.type, 'send')
+  assert.equal(duplicate.order.id, 'NEW')
+  assert.equal(packedChoiceLabel({ id: 'QW9', customer: 'บี', pickupNumber: 'W9', shipMethod: 'รับเอง' }), 'QW9 · W9 · บี · มารับเอง')
+  assert.equal(packedOutcomeText('send', { ok: true, order: linked }), 'ส่งแล้ว · สมชาย · W006')
+  assert.equal(packedOutcomeText('send', { ok: true, alreadySent: true, order: linked }), 'แจ้งลูกค้าแล้ว ห้ามแจ้งซ้ำ · สมชาย · W006')
+  assert.equal(packedOutcomeText('skip', { ok: true, order: { customer: 'เอ', pickupNumber: 'P1', line: { kind: 'none' } } }), 'แพ็คแล้ว · ไม่ได้แจ้ง LINE · เอ · P1')
+  assert.equal(packedOutcomeText('send', { ok: false, error: 'ยังไม่ชำระเงิน' }), 'ยังไม่ชำระเงิน')
+})
+
+test('saved shorter config keeps its buttons and gains packed notice', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scb-packed-'))
+  const file = path.join(dir, 'config.json')
+  saveState(file, {
+    version: 1,
     actions: defaultActions().slice(0, 3),
     panel: { preferred: {} },
   })
-  assert.equal(merged.actions.length, 3)
+  const loaded = loadState(file)
+  assert.deepEqual(loaded.actions.map(action => action.id), ['ss', 'txt', 'sts', 'packed'])
+  assert.equal(loaded.actions.find(action => action.id === 'packed').kind, 'packedNotify')
 })
 
 test('layout 1x4 is stored and unknown layout falls back to 2x2', () => {
