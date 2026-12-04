@@ -8,7 +8,7 @@ npm run dev
 npm run dist
 ```
 
-Copy `dist\RCW Shortcut Buttons Setup 0.1.0.exe` to other Windows PCs and run it. Those PCs do not need Node.
+Copy `dist\RCW Shortcut Buttons Setup 0.2.0.exe` to other Windows PCs and run it. Those PCs do not need Node.
 
 ## Online updates
 
