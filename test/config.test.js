@@ -15,6 +15,11 @@ const {
   packedDecision,
   packedOutcomeText,
   packedChoiceLabel,
+  stripBarcodeFrame,
+  isNoteMessageCode,
+  normalizeNoteMessageCode,
+  noteShortCode,
+  noteResultText,
   quotationPasteId,
   promptMeta,
   MAX_LABEL,
@@ -64,7 +69,7 @@ test('defaults match the current till setup', () => {
   assert.equal(packed.kind, 'packedNotify')
   assert.equal(packed.url, undefined)
   assert.equal(needsPrompt(packed), true)
-  assert.deepEqual(promptMeta(packed), { large: true, accent: 'pack', title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123 หรือ W006' })
+  assert.deepEqual(promptMeta(packed), { large: true, accent: 'pack', title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123, W006 หรือ M001' })
   assert.equal(defaultState().packed.base, 'https://qt.rcwos.com')
   assert.equal(defaultState().packed.token, '')
 })
@@ -401,4 +406,29 @@ test('saved x y survive a changed display id after restart', () => {
   )
   assert.equal(home.temporary, false)
   assert.equal(home.bounds.x, 2020)
+})
+
+test('detects and normalizes 80mm note message codes without catching order numbers', () => {
+  assert.equal(stripBarcodeFrame(' ^*m261215-001* '), 'M261215-001')
+  assert.equal(isNoteMessageCode('M001'), true)
+  assert.equal(isNoteMessageCode('m1'), true)
+  assert.equal(isNoteMessageCode('M261215-001'), true)
+  assert.equal(isNoteMessageCode('^*M261215-01*'), true)
+  assert.equal(isNoteMessageCode('M0'), false)
+  assert.equal(isNoteMessageCode('M000'), false)
+  assert.equal(isNoteMessageCode('M261215-0'), false)
+  assert.equal(isNoteMessageCode('QW000123'), false)
+  assert.equal(isNoteMessageCode('W006'), false)
+  assert.equal(isNoteMessageCode(''), false)
+
+  assert.equal(normalizeNoteMessageCode('m1'), 'M001')
+  assert.equal(normalizeNoteMessageCode('M01'), 'M001')
+  assert.equal(normalizeNoteMessageCode('M001'), 'M001')
+  assert.equal(normalizeNoteMessageCode('M1234'), 'M1234')
+  assert.equal(normalizeNoteMessageCode('^*M261215-01*'), 'M261215-001')
+
+  assert.equal(noteShortCode({ id: 'M261215-001', shortCode: 'M001' }), 'M001')
+  assert.equal(noteShortCode({ id: 'M261215-001', shortCode: '' }), 'M261215-001')
+  assert.equal(noteResultText('complete', { id: 'M261215-001', shortCode: 'M001' }), 'บันทึกแล้ว · M001 · ครบ')
+  assert.equal(noteResultText('incomplete', { id: 'M261215-001', shortCode: 'M001' }), 'บันทึกแล้ว · M001 · ไม่ครบ')
 })

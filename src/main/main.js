@@ -24,6 +24,9 @@ const {
   packedChoiceLabel,
   packedDecision,
   packedOutcomeText,
+  isNoteMessageCode,
+  normalizeNoteMessageCode,
+  noteShortCode,
   quotationPasteId,
   promptMeta,
   swapSlots,
@@ -320,6 +323,43 @@ async function packedPost(quotationId, action) {
   return body || { ok: false, error: 'ส่งไม่สำเร็จ' }
 }
 
+async function noteRequest(apiPath, options = {}) {
+  const base = normalizeUrlBase(state.packed?.base)
+  let response
+  try {
+    response = await fetch(`${base}${apiPath}`, {
+      method: options.method || 'GET',
+      headers: {
+        Authorization: `Bearer ${state.packed?.token || ''}`,
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: options.body,
+    })
+  } catch {
+    throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้')
+  }
+  if (response.status === 401) {
+    clearPackedAuth()
+    throw new Error('เซสชันหมดอายุ เปิด Settings แล้วเข้าสู่ระบบอีกครั้ง')
+  }
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(String(body?.error || 'ส่งไม่สำเร็จ'))
+  }
+  return body
+}
+
+async function noteGet(code) {
+  return await noteRequest(`/api/note-messages/${encodeURIComponent(code)}`)
+}
+
+async function noteRespond(id, payload) {
+  return await noteRequest(`/api/note-messages/${encodeURIComponent(id)}/respond`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 async function sendKeys(hold, tap) {
   const reply = await sendEvents(toEvents({ hold, tap }))
   if (!reply?.ok) throw new Error(reply?.error || 'Send failed')
@@ -387,7 +427,8 @@ function sendPromptView(view) {
   ensurePromptWindow(view.title || view.text || 'แจ้งแพ็คเสร็จ')
   deliverToPrompt(() => {
     const wide = view.mode === 'warn' || view.mode === 'choose'
-    if (view.mode === 'login') placePrompt(720, 360)
+    if (view.mode === 'noteCheck') placePrompt(760, 620)
+    else if (view.mode === 'login') placePrompt(720, 360)
     else if (wide) placePrompt(720, 520)
     else if (promptMetaLast.large) placePrompt(720, 360)
     else placePrompt(420, 200)
@@ -601,6 +642,90 @@ async function presentPacked(decision, query) {
   return { ok: true }
 }
 
+function noteConfirmDetail(message) {
+  const items = Array.isArray(message?.items) ? message.items : []
+  if (message?.status === 'incomplete') {
+    const shortLines = items
+      .filter(it => it.isShort)
+      .map(it => `${it.name} (มี ${it.availableQty ?? 0}/${it.qty}${it.unit ? ` ${it.unit}` : ''})`)
+    if (shortLines.length) return shortLines.join('\n')
+  }
+  return [message?.customer, message?.quotationId].map(part => String(part || '').trim()).filter(Boolean).join(' · ')
+}
+
+async function runNoteCheck(rawQuery) {
+  const code = normalizeNoteMessageCode(rawQuery)
+  const session = packedSession
+  sendPromptView({ mode: 'working', text: 'กำลังค้นหาโน้ต...' })
+  const pendingDismiss = new Promise(resolve => {
+    packedWait = resolve
+  })
+  const lookup = await Promise.race([
+    noteGet(code).then(
+      value => ({ type: 'lookup', value }),
+      error => ({ type: 'error', error }),
+    ),
+    pendingDismiss,
+  ])
+  if (lookup.type === 'dismiss' || session !== packedSession) return { ok: false, error: 'Cancelled' }
+  packedWait = null
+  if (lookup.type === 'error') {
+    const msg = lookup.error.message || `ไม่พบข้อความ ${code}`
+    await showPackedResult(msg, 'error')
+    return noteError(msg)
+  }
+  const message = lookup.value?.message
+  if (!message) {
+    const msg = `ไม่พบข้อความ ${code}`
+    await showPackedResult(msg, 'error')
+    return noteError(msg)
+  }
+
+  const answer = await waitPacked({
+    mode: 'noteCheck',
+    title: noteShortCode(message),
+    message,
+  })
+  if (!answer || answer.type !== 'noteRespond' || session !== packedSession) {
+    if (!promptSwitch) hidePrompt()
+    return { ok: false, error: 'Cancelled' }
+  }
+
+  sendPromptView({ mode: 'working', text: 'กำลังบันทึก...' })
+  const saveDismiss = new Promise(resolve => {
+    packedWait = resolve
+  })
+  const saved = await Promise.race([
+    noteRespond(message.id, {
+      status: answer.status,
+      shortItems: Array.isArray(answer.shortItems) ? answer.shortItems : [],
+      responseNote: '',
+      responderName: state.packed?.user || '',
+    }).then(
+      value => ({ type: 'saved', value }),
+      error => ({ type: 'error', error }),
+    ),
+    saveDismiss,
+  ])
+  if (saved.type === 'dismiss' || session !== packedSession) return { ok: false, error: 'Cancelled' }
+  packedWait = null
+  if (saved.type === 'error') {
+    const msg = saved.error.message || 'บันทึกไม่สำเร็จ'
+    await showPackedResult(msg, 'error')
+    return noteError(msg)
+  }
+  const updated = saved.value?.message || { ...message, status: answer.status }
+  await showWarn({
+    title: updated.status === 'complete' ? 'บันทึกว่าครบแล้ว' : 'บันทึกว่าไม่ครบแล้ว',
+    titleTone: updated.status === 'incomplete' ? 'alert' : '',
+    figure: noteShortCode(updated),
+    detail: noteConfirmDetail(updated),
+  })
+  lastError = ''
+  updateTray()
+  return { ok: true }
+}
+
 async function runPacked() {
   if (!state.packed?.token) {
     const signedIn = await ensureSignedIn(promptMeta({ kind: 'packedNotify' }))
@@ -628,6 +753,7 @@ async function runPacked() {
     return { ok: false, error: 'Cancelled' }
   }
   const query = String(inputText).trim()
+  if (isNoteMessageCode(query)) return await runNoteCheck(query)
   const session = packedSession
   sendPromptView({ mode: 'working', text: 'กำลังค้นหา...' })
   const pendingDismiss = new Promise(resolve => {
@@ -1152,6 +1278,18 @@ function wireIpc() {
     const resolve = packedWait
     packedWait = null
     if (resolve) resolve({ type: 'choice', id: String(id || '') })
+    return { ok: true }
+  })
+  ipcMain.handle('prompt:noteRespond', (_event, payload) => {
+    const resolve = packedWait
+    packedWait = null
+    if (resolve) {
+      resolve({
+        type: 'noteRespond',
+        status: payload?.status === 'incomplete' ? 'incomplete' : 'complete',
+        shortItems: Array.isArray(payload?.shortItems) ? payload.shortItems : [],
+      })
+    }
     return { ok: true }
   })
   ipcMain.handle('prompt:login', (_event, input) => {

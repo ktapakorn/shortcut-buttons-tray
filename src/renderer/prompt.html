@@ -23,9 +23,9 @@
       flex-direction: column;
       overflow: hidden;
     }
-    #ask, #result, #login { flex: 1; min-height: 0; overflow: hidden; }
+    #ask, #result, #login, #note-check { flex: 1; min-height: 0; overflow: hidden; }
     #ask { display: flex; flex-direction: column; gap: 12px; }
-    #ask[hidden], #result[hidden], #login[hidden] { display: none; }
+    #ask[hidden], #result[hidden], #login[hidden], #note-check[hidden] { display: none; }
     #login { display: flex; flex-direction: column; gap: 6px; text-align: left; }
     .login-label { display: flex; flex-direction: column; gap: 2px; font-size: 14px; font-weight: 700; }
     #login input { font-size: 18px; font-weight: 600; padding: 4px 12px; }
@@ -152,6 +152,271 @@
     body.pack #ok { background: #0f766e; }
     body.quote #ok { background: #2563eb; }
     #ok[hidden] { display: none; }
+    body.note-check #banner { padding: 10px 20px; display: flex; align-items: baseline; gap: 10px; }
+    body.note-check #banner-title { font-size: 22px; }
+    body.note-check #banner-branch { margin: 0; font-size: 15px; opacity: 0.9; }
+    body.note-check #signed-in { display: none; }
+    body.note-check .panel { padding: 12px 16px; justify-content: flex-start; }
+    body.note-check .actions { display: none; }
+    #note-check { display: flex; flex-direction: column; gap: 10px; text-align: left; }
+    .nc-sub { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+    .nc-sub[hidden] { display: none; }
+    .nc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+    .nc-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .nc-code {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 10px;
+      background: #111827;
+      color: #fff;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 20px;
+      font-weight: 800;
+      padding: 2px 12px;
+      flex: none;
+    }
+    .nc-code.danger { background: #dc2626; }
+    .nc-pill {
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 12px;
+      font-weight: 800;
+      flex: none;
+    }
+    .nc-pill.pending { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+    .nc-pill.complete { background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; }
+    .nc-pill.incomplete { background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; }
+    .nc-meta {
+      font-size: 14px;
+      font-weight: 700;
+      color: #111827;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .nc-meta span { color: #6b7280; font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+    .nc-close-btn {
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid #d1d5db;
+      background: #fff;
+      color: #374151;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      flex: none;
+    }
+    .nc-msg-box {
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      background: #fff;
+      padding: 8px 14px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #111827;
+      white-space: pre-wrap;
+      max-height: 76px;
+      overflow-y: auto;
+      flex: none;
+    }
+    .nc-msg-box:empty { display: none; }
+    .nc-body-row { display: flex; gap: 10px; flex: 1; min-height: 0; }
+    .nc-list-card {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .nc-list-head {
+      padding: 6px 14px;
+      border-bottom: 1px solid #f3f4f6;
+      background: #f9fafb;
+      font-size: 12px;
+      font-weight: 700;
+      color: #6b7280;
+      flex: none;
+    }
+    .nc-scroll {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+    .nc-scroll::-webkit-scrollbar { display: none; }
+    .nc-ro-list { list-style: none; margin: 0; padding: 0 14px; }
+    .nc-ro-list li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 0;
+      border-bottom: 1px solid #e5e7eb;
+      font-size: 15px;
+    }
+    .nc-ro-list li:last-child { border-bottom: 0; }
+    .nc-ro-name { font-weight: 700; color: #111827; min-width: 0; word-break: break-word; }
+    .nc-ro-qty { font-weight: 800; color: #111827; font-variant-numeric: tabular-nums; flex: none; }
+    .nc-empty-items { padding: 20px 14px; text-align: center; font-size: 14px; font-weight: 600; color: #6b7280; }
+    .nc-track {
+      position: relative;
+      width: 46px;
+      flex: none;
+      border-radius: 14px;
+      background: #e2e8f0;
+      border: 1px solid #cbd5e1;
+      padding: 4px;
+      box-sizing: border-box;
+      cursor: pointer;
+      touch-action: none;
+      user-select: none;
+    }
+    .nc-track[hidden] { display: none; }
+    .nc-thumb {
+      position: absolute;
+      left: 4px;
+      right: 4px;
+      border-radius: 10px;
+      background: #64748b;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      cursor: grab;
+    }
+    .nc-thumb:active { background: #334155; cursor: grabbing; }
+    .nc-thumb i { display: block; width: 16px; height: 2px; border-radius: 999px; background: rgba(255, 255, 255, 0.85); }
+    .nc-inc-list { display: flex; flex-direction: column; gap: 8px; }
+    .nc-item-card {
+      border-radius: 12px;
+      border: 1px solid #d1d5db;
+      background: #fff;
+      overflow: hidden;
+      flex: none;
+    }
+    .nc-item-card.is-short { border: 2px solid #ef4444; background: #fef2f2; }
+    .nc-item-row {
+      width: 100%;
+      min-height: 48px;
+      padding: 8px 14px;
+      border: 0;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      text-align: left;
+      font: inherit;
+      cursor: pointer;
+    }
+    .nc-item-row:active { transform: scale(0.99); }
+    .nc-item-title {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .nc-item-name {
+      font-size: 16px;
+      font-weight: 800;
+      color: #111827;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .nc-item-req { font-size: 12px; font-weight: 700; color: #6b7280; font-variant-numeric: tabular-nums; flex: none; }
+    .nc-item-tag {
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 800;
+      flex: none;
+    }
+    .nc-item-tag.ok { background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; }
+    .nc-item-tag.short { background: #dc2626; color: #fff; }
+    .nc-ctrl-bar {
+      padding: 8px 12px;
+      border-top: 1px solid #fecaca;
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .nc-zero-btn {
+      height: 60px;
+      padding: 0 20px;
+      border-radius: 12px;
+      border: 2px solid #fca5a5;
+      background: #fff;
+      color: #991b1b;
+      font: inherit;
+      font-size: 18px;
+      font-weight: 800;
+      cursor: pointer;
+      flex: none;
+    }
+    .nc-zero-btn.active { background: #991b1b; border-color: #991b1b; color: #fff; }
+    .nc-stepper { display: flex; align-items: center; gap: 8px; }
+    .nc-step-btn {
+      width: 64px;
+      height: 60px;
+      border-radius: 12px;
+      font: inherit;
+      font-size: 34px;
+      font-weight: 800;
+      line-height: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .nc-step-btn.dec { border: 2px solid #ef4444; background: #fef2f2; color: #b91c1c; }
+    .nc-step-btn.inc { border: 2px solid #16a34a; background: #f0fdf4; color: #15803d; }
+    .nc-step-btn:disabled { opacity: 0.3; cursor: default; }
+    .nc-step-btn:active:not(:disabled), .nc-zero-btn:active, .nc-big-btn:active:not(:disabled) { transform: scale(0.96); }
+    .nc-readout { min-width: 104px; text-align: center; font-variant-numeric: tabular-nums; line-height: 1.15; }
+    .nc-readout-val { font-size: 24px; font-weight: 800; color: #dc2626; }
+    .nc-readout-sub { font-size: 12px; font-weight: 700; color: #6b7280; }
+    .nc-err {
+      border: 1px solid #fecaca;
+      border-radius: 10px;
+      background: #fef2f2;
+      color: #b91c1c;
+      font-size: 14px;
+      font-weight: 800;
+      text-align: center;
+      padding: 6px 12px;
+      flex: none;
+    }
+    .nc-err[hidden] { display: none; }
+    .nc-foot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: none; padding-top: 2px; }
+    .nc-foot-row { display: flex; gap: 10px; flex: none; padding-top: 2px; }
+    .nc-big-btn {
+      height: 64px;
+      border-radius: 14px;
+      border: 0;
+      font: inherit;
+      font-size: 24px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .nc-big-btn.green { background: #16a34a; color: #fff; }
+    .nc-big-btn.red { background: #dc2626; color: #fff; }
+    .nc-big-btn.red:disabled { background: #cbd5e1; color: #64748b; cursor: not-allowed; }
+    .nc-big-btn.back { border: 2px solid #d1d5db; background: #fff; color: #111827; padding: 0 20px; font-size: 20px; flex: none; }
+    .nc-big-btn.grow { flex: 1; }
   </style>
 </head>
 <body class="entry small">
@@ -178,6 +443,58 @@
       <div id="choices"></div>
       <p id="hint"></p>
     </section>
+    <section id="note-check" hidden tabindex="0">
+      <div id="nc-main" class="nc-sub">
+        <div class="nc-head">
+          <div class="nc-head-left">
+            <span id="nc-code" class="nc-code"></span>
+            <span id="nc-status" class="nc-pill pending"></span>
+            <span id="nc-meta" class="nc-meta"></span>
+          </div>
+          <button id="nc-close" type="button" class="nc-close-btn">ปิด</button>
+        </div>
+        <div id="nc-msg" class="nc-msg-box"></div>
+        <div class="nc-body-row">
+          <div class="nc-list-card">
+            <div id="nc-ro-count" class="nc-list-head"></div>
+            <div id="nc-ro-scroll" class="nc-scroll">
+              <ul id="nc-ro-list" class="nc-ro-list"></ul>
+              <div id="nc-ro-empty" class="nc-empty-items" hidden>ไม่มีรายการสินค้าแนบ</div>
+            </div>
+          </div>
+          <div id="nc-ro-track" class="nc-track" hidden>
+            <div id="nc-ro-thumb" class="nc-thumb"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+        <div class="nc-foot-grid">
+          <button id="nc-btn-complete" type="button" class="nc-big-btn green">✓ ครบ</button>
+          <button id="nc-btn-incomplete" type="button" class="nc-big-btn red">✕ ไม่ครบ</button>
+        </div>
+      </div>
+
+      <div id="nc-inc" class="nc-sub" hidden>
+        <div class="nc-head">
+          <div class="nc-head-left">
+            <span id="nc-inc-code" class="nc-code danger"></span>
+            <span class="nc-meta">แตะรายการที่ไม่ครบ</span>
+          </div>
+          <span id="nc-inc-badge" class="nc-pill incomplete"></span>
+        </div>
+        <div class="nc-body-row">
+          <div id="nc-inc-scroll" class="nc-scroll">
+            <div id="nc-inc-list" class="nc-inc-list"></div>
+          </div>
+          <div id="nc-inc-track" class="nc-track" hidden>
+            <div id="nc-inc-thumb" class="nc-thumb"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+        <div id="nc-inc-err" class="nc-err" hidden>กรุณาแตะเลือกรายการที่ไม่ครบอย่างน้อย 1 รายการ</div>
+        <div class="nc-foot-row">
+          <button id="nc-btn-back" type="button" class="nc-big-btn back">← กลับ</button>
+          <button id="nc-btn-save-inc" type="button" class="nc-big-btn red grow">บันทึกว่าไม่ครบ</button>
+        </div>
+      </div>
+    </section>
     <div class="actions">
       <button id="close" type="button">ปิด</button>
       <button id="ok" type="button">ตกลง</button>
@@ -188,10 +505,308 @@
     const ask = document.getElementById('ask')
     const result = document.getElementById('result')
     const login = document.getElementById('login')
+    const noteCheck = document.getElementById('note-check')
     const ok = document.getElementById('ok')
     let choosing = false
     let large = false
     let accent = ''
+    let activeNote = null
+    let shortMap = {}
+
+    function createDraggableScrollbar(listEl, trackEl, thumbEl) {
+      const PAD = 4
+      const MIN_THUMB = 56
+      let dragging = false
+      let dragOffsetY = 0
+
+      function metrics() {
+        const trackH = trackEl.clientHeight - PAD * 2
+        const maxScroll = Math.max(0, listEl.scrollHeight - listEl.clientHeight)
+        const ratio = listEl.scrollHeight > 0 ? listEl.clientHeight / listEl.scrollHeight : 1
+        const thumbH = Math.max(MIN_THUMB, Math.min(trackH, Math.round(trackH * ratio)))
+        const maxThumbTop = Math.max(0, trackH - thumbH)
+        return { maxScroll, thumbH, maxThumbTop }
+      }
+
+      function sync() {
+        requestAnimationFrame(() => {
+          const overflows = listEl.scrollHeight > listEl.clientHeight + 4
+          trackEl.hidden = !overflows
+          if (!overflows) return
+          const { maxScroll, thumbH, maxThumbTop } = metrics()
+          const pct = maxScroll > 0 ? listEl.scrollTop / maxScroll : 0
+          thumbEl.style.height = `${thumbH}px`
+          thumbEl.style.top = `${PAD + Math.round(pct * maxThumbTop)}px`
+        })
+      }
+
+      function scrollToClientY(clientY, offset) {
+        const rect = trackEl.getBoundingClientRect()
+        const { maxScroll, maxThumbTop } = metrics()
+        if (maxThumbTop <= 0 || maxScroll <= 0) return
+        const rawTop = clientY - rect.top - PAD - offset
+        const clamped = Math.max(0, Math.min(maxThumbTop, rawTop))
+        listEl.scrollTop = (clamped / maxThumbTop) * maxScroll
+        sync()
+      }
+
+      trackEl.addEventListener('pointerdown', e => {
+        e.preventDefault()
+        dragging = true
+        trackEl.setPointerCapture(e.pointerId)
+        const thumbRect = thumbEl.getBoundingClientRect()
+        if (e.clientY >= thumbRect.top && e.clientY <= thumbRect.bottom) {
+          dragOffsetY = e.clientY - thumbRect.top
+        } else {
+          dragOffsetY = thumbRect.height / 2
+          scrollToClientY(e.clientY, dragOffsetY)
+        }
+      })
+
+      trackEl.addEventListener('pointermove', e => {
+        if (!dragging) return
+        scrollToClientY(e.clientY, dragOffsetY)
+      })
+
+      const stop = e => {
+        if (!dragging) return
+        dragging = false
+        try { trackEl.releasePointerCapture(e.pointerId) } catch {}
+      }
+      trackEl.addEventListener('pointerup', stop)
+      trackEl.addEventListener('pointercancel', stop)
+      listEl.addEventListener('scroll', sync)
+      return { sync }
+    }
+
+    const ncRoScroll = createDraggableScrollbar(
+      document.getElementById('nc-ro-scroll'),
+      document.getElementById('nc-ro-track'),
+      document.getElementById('nc-ro-thumb'),
+    )
+    const ncIncScroll = createDraggableScrollbar(
+      document.getElementById('nc-inc-scroll'),
+      document.getElementById('nc-inc-track'),
+      document.getElementById('nc-inc-thumb'),
+    )
+
+    function formatQty(val) {
+      const n = Number(val)
+      if (!Number.isFinite(n)) return '0'
+      return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000)
+    }
+
+    function noteDisplayCode(msg) {
+      return String(msg?.shortCode || '').trim() || String(msg?.id || '').trim()
+    }
+
+    function renderIncompleteList() {
+      const items = Array.isArray(activeNote?.items) ? activeNote.items : []
+      const scrollEl = document.getElementById('nc-inc-scroll')
+      const prevTop = scrollEl.scrollTop
+      const listEl = document.getElementById('nc-inc-list')
+      listEl.innerHTML = ''
+      const count = Object.keys(shortMap).length
+      document.getElementById('nc-inc-badge').textContent = count > 0 ? `ไม่ครบ ${count} / ${items.length}` : `เลือก 0 / ${items.length}`
+      const saveBtn = document.getElementById('nc-btn-save-inc')
+      saveBtn.textContent = count > 0 ? `บันทึกว่าไม่ครบ (${count})` : 'บันทึกว่าไม่ครบ'
+      saveBtn.disabled = items.length > 0 && count === 0
+      document.getElementById('nc-inc-err').hidden = true
+
+      for (const it of items) {
+        const selected = Object.prototype.hasOwnProperty.call(shortMap, it.id)
+        const avail = selected ? shortMap[it.id] : 0
+        const card = document.createElement('div')
+        card.className = selected ? 'nc-item-card is-short' : 'nc-item-card'
+
+        const row = document.createElement('button')
+        row.type = 'button'
+        row.className = 'nc-item-row'
+        const title = document.createElement('div')
+        title.className = 'nc-item-title'
+        const name = document.createElement('span')
+        name.className = 'nc-item-name'
+        name.textContent = String(it.name || '')
+        const req = document.createElement('span')
+        req.className = 'nc-item-req'
+        req.textContent = `(${formatQty(it.qty)}${it.unit ? ` ${it.unit}` : ''})`
+        title.appendChild(name)
+        title.appendChild(req)
+        const tag = document.createElement('span')
+        tag.className = selected ? 'nc-item-tag short' : 'nc-item-tag ok'
+        tag.textContent = selected ? '✕ ไม่ครบ' : '✓ ครบ'
+        row.appendChild(title)
+        row.appendChild(tag)
+        row.addEventListener('click', () => {
+          if (selected) delete shortMap[it.id]
+          else shortMap[it.id] = 0
+          renderIncompleteList()
+        })
+        card.appendChild(row)
+
+        if (selected) {
+          const bar = document.createElement('div')
+          bar.className = 'nc-ctrl-bar'
+
+          const zeroBtn = document.createElement('button')
+          zeroBtn.type = 'button'
+          zeroBtn.className = avail === 0 ? 'nc-zero-btn active' : 'nc-zero-btn'
+          zeroBtn.textContent = 'หมด'
+          zeroBtn.addEventListener('click', () => {
+            shortMap[it.id] = 0
+            renderIncompleteList()
+          })
+
+          const stepper = document.createElement('div')
+          stepper.className = 'nc-stepper'
+
+          const dec = document.createElement('button')
+          dec.type = 'button'
+          dec.className = 'nc-step-btn dec'
+          dec.textContent = '−'
+          dec.disabled = avail <= 0
+          dec.addEventListener('click', () => {
+            shortMap[it.id] = Math.max(0, Math.round((avail - 1) * 1000) / 1000)
+            renderIncompleteList()
+          })
+
+          const readout = document.createElement('div')
+          readout.className = 'nc-readout'
+          const rVal = document.createElement('div')
+          rVal.className = 'nc-readout-val'
+          rVal.textContent = `มี ${formatQty(avail)}`
+          const rSub = document.createElement('div')
+          rSub.className = 'nc-readout-sub'
+          rSub.textContent = `จาก ${formatQty(it.qty)}${it.unit ? ` ${it.unit}` : ''}`
+          readout.appendChild(rVal)
+          readout.appendChild(rSub)
+
+          const inc = document.createElement('button')
+          inc.type = 'button'
+          inc.className = 'nc-step-btn inc'
+          inc.textContent = '+'
+          inc.disabled = it.qty > 0 && avail >= it.qty
+          inc.addEventListener('click', () => {
+            const next = Math.round((avail + 1) * 1000) / 1000
+            shortMap[it.id] = it.qty > 0 ? Math.min(it.qty, next) : next
+            renderIncompleteList()
+          })
+
+          stepper.appendChild(dec)
+          stepper.appendChild(readout)
+          stepper.appendChild(inc)
+          bar.appendChild(zeroBtn)
+          bar.appendChild(stepper)
+          card.appendChild(bar)
+        }
+
+        listEl.appendChild(card)
+      }
+
+      scrollEl.scrollTop = prevTop
+      ncIncScroll.sync()
+    }
+
+    function showNoteCheck(view) {
+      choosing = false
+      large = true
+      accent = view?.accent || accent || 'pack'
+      activeNote = view?.message || null
+      shortMap = {}
+      for (const it of activeNote?.items || []) {
+        if (it.isShort) shortMap[it.id] = it.availableQty != null ? Number(it.availableQty) : 0
+      }
+
+      paint('note-check')
+      ask.hidden = true
+      result.hidden = true
+      login.hidden = true
+      noteCheck.hidden = false
+      document.getElementById('nc-main').hidden = false
+      document.getElementById('nc-inc').hidden = true
+
+      const code = noteDisplayCode(activeNote)
+      document.getElementById('nc-code').textContent = code
+      document.getElementById('nc-inc-code').textContent = code
+      document.title = code || 'โน้ตเช็คของ'
+
+      const status = activeNote?.status || 'pending'
+      const statusEl = document.getElementById('nc-status')
+      statusEl.className = `nc-pill ${status}`
+      statusEl.textContent = status === 'complete' ? 'ครบแล้ว' : status === 'incomplete' ? 'ไม่ครบ' : 'รอเช็ค'
+
+      const metaEl = document.getElementById('nc-meta')
+      metaEl.textContent = ''
+      const customer = String(activeNote?.customer || '').trim()
+      const qid = String(activeNote?.quotationId || '').trim()
+      if (customer) metaEl.appendChild(document.createTextNode(customer))
+      if (qid) {
+        if (customer) metaEl.appendChild(document.createTextNode(' · '))
+        const qSpan = document.createElement('span')
+        qSpan.textContent = qid
+        metaEl.appendChild(qSpan)
+      }
+
+      const bodyText = [activeNote?.message, activeNote?.note]
+        .map(part => String(part || '').trim())
+        .filter(Boolean)
+        .join('\n')
+      document.getElementById('nc-msg').textContent = bodyText
+
+      const items = Array.isArray(activeNote?.items) ? activeNote.items : []
+      document.getElementById('nc-ro-count').textContent = `รายการสินค้า (${items.length} รายการ)`
+      const roList = document.getElementById('nc-ro-list')
+      roList.innerHTML = ''
+      document.getElementById('nc-ro-empty').hidden = items.length > 0
+      for (const it of items) {
+        const li = document.createElement('li')
+        const n = document.createElement('span')
+        n.className = 'nc-ro-name'
+        n.textContent = String(it.name || '')
+        const q = document.createElement('span')
+        q.className = 'nc-ro-qty'
+        q.textContent = `${formatQty(it.qty)}${it.unit ? ` ${it.unit}` : ''}`
+        li.appendChild(n)
+        li.appendChild(q)
+        roList.appendChild(li)
+      }
+      document.getElementById('nc-ro-scroll').scrollTop = 0
+      ncRoScroll.sync()
+      noteCheck.focus()
+    }
+
+    document.getElementById('nc-close').addEventListener('click', () => window.shortcuts.dismissPrompt())
+    document.getElementById('nc-btn-complete').addEventListener('click', () => {
+      window.shortcuts.respondNote({ status: 'complete', shortItems: [] })
+    })
+    document.getElementById('nc-btn-incomplete').addEventListener('click', () => {
+      const items = Array.isArray(activeNote?.items) ? activeNote.items : []
+      if (!items.length) {
+        window.shortcuts.respondNote({ status: 'incomplete', shortItems: [] })
+        return
+      }
+      document.getElementById('nc-main').hidden = true
+      document.getElementById('nc-inc').hidden = false
+      document.getElementById('nc-inc-scroll').scrollTop = 0
+      renderIncompleteList()
+    })
+    document.getElementById('nc-btn-back').addEventListener('click', () => {
+      document.getElementById('nc-inc').hidden = true
+      document.getElementById('nc-main').hidden = false
+      ncRoScroll.sync()
+    })
+    document.getElementById('nc-btn-save-inc').addEventListener('click', () => {
+      const items = Array.isArray(activeNote?.items) ? activeNote.items : []
+      const shortItems = Object.entries(shortMap).map(([id, availableQty]) => ({
+        id: Number(id),
+        availableQty,
+      }))
+      if (items.length > 0 && shortItems.length === 0) {
+        document.getElementById('nc-inc-err').hidden = false
+        return
+      }
+      window.shortcuts.respondNote({ status: 'incomplete', shortItems })
+    })
 
     function submit() { window.shortcuts.submitPrompt(field.value) }
     function submitLogin() {
@@ -202,7 +817,7 @@
       })
     }
     function close() {
-      if (!login.hidden || !result.hidden) window.shortcuts.dismissPrompt()
+      if (!login.hidden || !result.hidden || !noteCheck.hidden) window.shortcuts.dismissPrompt()
       else window.shortcuts.cancelPrompt()
     }
     function confirm() {
@@ -251,6 +866,7 @@
       ask.hidden = false
       result.hidden = true
       login.hidden = true
+      noteCheck.hidden = true
       ok.hidden = false
       ok.textContent = 'ตกลง'
       field.value = ''
@@ -271,6 +887,7 @@
       ask.hidden = true
       result.hidden = true
       login.hidden = false
+      noteCheck.hidden = true
       ok.hidden = false
       ok.textContent = 'เข้าสู่ระบบ'
       const kicker = document.getElementById('login-kicker')
@@ -294,12 +911,17 @@
         showLogin(view)
         return
       }
+      if (view?.mode === 'noteCheck') {
+        showNoteCheck(view)
+        return
+      }
       choosing = Boolean(view?.choices?.length)
       const mode = view?.mode === 'warn' ? 'warn' : view?.mode === 'choose' ? 'choose' : 'result'
       paint(mode)
       ask.hidden = true
       result.hidden = false
       login.hidden = true
+      noteCheck.hidden = true
       ok.hidden = choosing
       ok.textContent = 'ตกลง'
       const kicker = document.getElementById('kicker')
@@ -333,6 +955,13 @@
     })
 
     window.addEventListener('keydown', event => {
+      if (!noteCheck.hidden) {
+        if (event.key === 'Escape' || event.key === 'End') {
+          event.preventDefault()
+          window.shortcuts.dismissPrompt()
+        }
+        return
+      }
       if (!login.hidden) {
         if (event.key === 'Escape' || event.key === 'End') {
           event.preventDefault()

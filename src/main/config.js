@@ -368,6 +368,63 @@ function packedOutcomeText(action, result) {
   return packedResultText(order?.line?.kind === 'blocked' ? 'blockedLine' : 'skipped', order)
 }
 
+const NOTE_SHORT_RE = /^M(\d{1,4})$/i
+const NOTE_DATED_RE = /^M(\d{6})-(\d{2,4})$/i
+
+function stripBarcodeFrame(raw) {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^\^\*/, '')
+    .replace(/\*$/, '')
+    .replace(/\s+/g, '')
+    .toUpperCase()
+}
+
+function isNoteMessageCode(raw) {
+  const cleaned = stripBarcodeFrame(raw)
+  if (!cleaned) return false
+  const shortMatch = cleaned.match(NOTE_SHORT_RE)
+  if (shortMatch) {
+    const seq = Number(shortMatch[1])
+    return Number.isSafeInteger(seq) && seq > 0
+  }
+  const datedMatch = cleaned.match(NOTE_DATED_RE)
+  if (datedMatch) {
+    const seq = Number(datedMatch[2])
+    return Number.isSafeInteger(seq) && seq > 0
+  }
+  return false
+}
+
+function normalizeNoteMessageCode(raw) {
+  const cleaned = stripBarcodeFrame(raw)
+  if (!cleaned) return ''
+  const shortMatch = cleaned.match(NOTE_SHORT_RE)
+  if (shortMatch) {
+    const seq = Number(shortMatch[1])
+    if (!Number.isSafeInteger(seq) || seq <= 0) return ''
+    return `M${String(seq).padStart(Math.max(3, String(seq).length), '0')}`
+  }
+  const datedMatch = cleaned.match(NOTE_DATED_RE)
+  if (datedMatch) {
+    const seq = Number(datedMatch[2])
+    if (!Number.isSafeInteger(seq) || seq <= 0) return ''
+    return `M${datedMatch[1]}-${String(seq).padStart(Math.max(3, String(seq).length), '0')}`
+  }
+  return cleaned
+}
+
+function noteShortCode(msg) {
+  const short = String(msg?.shortCode || '').trim()
+  return short || String(msg?.id || '').trim()
+}
+
+function noteResultText(status, msg) {
+  const code = noteShortCode(msg)
+  const label = status === 'complete' ? 'ครบ' : 'ไม่ครบ'
+  return code ? `บันทึกแล้ว · ${code} · ${label}` : `บันทึกแล้ว · ${label}`
+}
+
 function validateAction(action) {
   if (!action || typeof action !== 'object') return 'Invalid action'
   if (typeof action.label !== 'string' || !action.label.trim()) return 'Label required'
@@ -501,7 +558,7 @@ function formatPasteText(step, inputText) {
 
 function promptMeta(action) {
   if (action?.kind === 'packedNotify') {
-    return { large: true, accent: 'pack', title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123 หรือ W006' }
+    return { large: true, accent: 'pack', title: 'แจ้งแพ็คเสร็จ', placeholder: 'QW000123, W006 หรือ M001' }
   }
   const step = (action?.steps || []).find(item => item.type === 'pasteInput')
   if (!step) return { placeholder: 'Text to paste' }
@@ -784,6 +841,11 @@ module.exports = {
   packedChoiceLabel,
   packedDecision,
   packedOutcomeText,
+  stripBarcodeFrame,
+  isNoteMessageCode,
+  normalizeNoteMessageCode,
+  noteShortCode,
+  noteResultText,
   quotationPasteId,
   promptMeta,
   validateAction,

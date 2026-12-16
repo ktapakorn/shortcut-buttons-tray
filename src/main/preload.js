@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('shortcuts', {
   cancelPrompt: () => ipcRenderer.invoke('prompt:cancel'),
   dismissPrompt: () => ipcRenderer.invoke('prompt:dismiss'),
   choosePacked: id => ipcRenderer.invoke('prompt:choose', id),
+  respondNote: payload => ipcRenderer.invoke('prompt:noteRespond', payload),
   submitLogin: input => ipcRenderer.invoke('prompt:login', input),
   loginPacked: input => ipcRenderer.invoke('packed:login', input),
   setPackedBranch: branch => ipcRenderer.invoke('packed:branch', branch),
