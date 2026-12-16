@@ -512,6 +512,7 @@
     let accent = ''
     let activeNote = null
     let shortMap = {}
+    let noteSubmitting = false
 
     function createDraggableScrollbar(listEl, trackEl, thumbEl) {
       const PAD = 4
@@ -589,6 +590,12 @@
       document.getElementById('nc-inc-track'),
       document.getElementById('nc-inc-thumb'),
     )
+    window.addEventListener('resize', () => {
+      if (!noteCheck.hidden) {
+        ncRoScroll.sync()
+        ncIncScroll.sync()
+      }
+    })
 
     function formatQty(val) {
       const n = Number(val)
@@ -712,6 +719,10 @@
       large = true
       accent = view?.accent || accent || 'pack'
       activeNote = view?.message || null
+      noteSubmitting = false
+      document.getElementById('nc-btn-complete').disabled = false
+      document.getElementById('nc-btn-incomplete').disabled = false
+      document.getElementById('nc-btn-save-inc').disabled = false
       shortMap = {}
       for (const it of activeNote?.items || []) {
         if (it.isShort) shortMap[it.id] = it.availableQty != null ? Number(it.availableQty) : 0
@@ -775,14 +786,23 @@
       noteCheck.focus()
     }
 
+    function submitNoteResponse(payload) {
+      if (noteSubmitting) return
+      noteSubmitting = true
+      document.getElementById('nc-btn-complete').disabled = true
+      document.getElementById('nc-btn-incomplete').disabled = true
+      document.getElementById('nc-btn-save-inc').disabled = true
+      window.shortcuts.respondNote(payload)
+    }
+
     document.getElementById('nc-close').addEventListener('click', () => window.shortcuts.dismissPrompt())
     document.getElementById('nc-btn-complete').addEventListener('click', () => {
-      window.shortcuts.respondNote({ status: 'complete', shortItems: [] })
+      submitNoteResponse({ status: 'complete', shortItems: [] })
     })
     document.getElementById('nc-btn-incomplete').addEventListener('click', () => {
       const items = Array.isArray(activeNote?.items) ? activeNote.items : []
       if (!items.length) {
-        window.shortcuts.respondNote({ status: 'incomplete', shortItems: [] })
+        submitNoteResponse({ status: 'incomplete', shortItems: [] })
         return
       }
       document.getElementById('nc-main').hidden = true
@@ -805,7 +825,7 @@
         document.getElementById('nc-inc-err').hidden = false
         return
       }
-      window.shortcuts.respondNote({ status: 'incomplete', shortItems })
+      submitNoteResponse({ status: 'incomplete', shortItems })
     })
 
     function submit() { window.shortcuts.submitPrompt(field.value) }

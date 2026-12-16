@@ -20,6 +20,7 @@ const {
   normalizeNoteMessageCode,
   noteShortCode,
   noteResultText,
+  noteConfirmDetail,
   quotationPasteId,
   promptMeta,
   MAX_LABEL,
@@ -431,4 +432,22 @@ test('detects and normalizes 80mm note message codes without catching order numb
   assert.equal(noteShortCode({ id: 'M261215-001', shortCode: '' }), 'M261215-001')
   assert.equal(noteResultText('complete', { id: 'M261215-001', shortCode: 'M001' }), 'บันทึกแล้ว · M001 · ครบ')
   assert.equal(noteResultText('incomplete', { id: 'M261215-001', shortCode: 'M001' }), 'บันทึกแล้ว · M001 · ไม่ครบ')
+
+  assert.equal(
+    noteConfirmDetail({ status: 'complete', customer: 'สมชาย', quotationId: 'QW000123', items: [] }),
+    'สมชาย · QW000123',
+  )
+  assert.equal(
+    noteConfirmDetail({
+      status: 'incomplete',
+      items: [
+        { name: 'A', qty: 4, unit: 'ผืน', isShort: true, availableQty: 1 },
+        { name: 'B', qty: 2, unit: 'ม้วน', isShort: true, availableQty: 0 },
+        { name: 'C', qty: 3, unit: 'ใบ', isShort: true, availableQty: 2 },
+        { name: 'D', qty: 5, unit: 'เส้น', isShort: true, availableQty: 0 },
+        { name: 'E', qty: 1, unit: 'กล่อง', isShort: true, availableQty: 0 },
+      ],
+    }),
+    'A (มี 1/4 ผืน)\nB (มี 0/2 ม้วน)\nC (มี 2/3 ใบ)\nและอีก 2 รายการ',
+  )
 })

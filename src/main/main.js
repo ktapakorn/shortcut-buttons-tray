@@ -27,6 +27,7 @@ const {
   isNoteMessageCode,
   normalizeNoteMessageCode,
   noteShortCode,
+  noteConfirmDetail,
   quotationPasteId,
   promptMeta,
   swapSlots,
@@ -53,6 +54,7 @@ let promptActionId = null
 let promptSwitch = null
 let promptMetaLast = { placeholder: 'Text to paste' }
 let packedWait = null
+let packedWaitMode = ''
 let packedSession = 0
 let promptSeq = 0
 let tray = null
@@ -247,6 +249,7 @@ function dismissPacked() {
   packedSession += 1
   const resolve = packedWait
   packedWait = null
+  packedWaitMode = ''
   if (!promptSwitch) hidePrompt()
   if (resolve) resolve({ type: 'dismiss' })
 }
@@ -439,8 +442,12 @@ function sendPromptView(view) {
 
 function waitPacked(view) {
   sendPromptView(view)
+  packedWaitMode = String(view?.mode || '')
   return new Promise(resolve => {
-    packedWait = resolve
+    packedWait = value => {
+      packedWaitMode = ''
+      resolve(value)
+    }
   })
 }
 
@@ -642,21 +649,11 @@ async function presentPacked(decision, query) {
   return { ok: true }
 }
 
-function noteConfirmDetail(message) {
-  const items = Array.isArray(message?.items) ? message.items : []
-  if (message?.status === 'incomplete') {
-    const shortLines = items
-      .filter(it => it.isShort)
-      .map(it => `${it.name} (มี ${it.availableQty ?? 0}/${it.qty}${it.unit ? ` ${it.unit}` : ''})`)
-    if (shortLines.length) return shortLines.join('\n')
-  }
-  return [message?.customer, message?.quotationId].map(part => String(part || '').trim()).filter(Boolean).join(' · ')
-}
-
 async function runNoteCheck(rawQuery) {
   const code = normalizeNoteMessageCode(rawQuery)
   const session = packedSession
   sendPromptView({ mode: 'working', text: 'กำลังค้นหาโน้ต...' })
+  packedWaitMode = 'working'
   const pendingDismiss = new Promise(resolve => {
     packedWait = resolve
   })
@@ -669,6 +666,7 @@ async function runNoteCheck(rawQuery) {
   ])
   if (lookup.type === 'dismiss' || session !== packedSession) return { ok: false, error: 'Cancelled' }
   packedWait = null
+  packedWaitMode = ''
   if (lookup.type === 'error') {
     const msg = lookup.error.message || `ไม่พบข้อความ ${code}`
     await showPackedResult(msg, 'error')
@@ -692,6 +690,7 @@ async function runNoteCheck(rawQuery) {
   }
 
   sendPromptView({ mode: 'working', text: 'กำลังบันทึก...' })
+  packedWaitMode = 'working'
   const saveDismiss = new Promise(resolve => {
     packedWait = resolve
   })
@@ -699,7 +698,7 @@ async function runNoteCheck(rawQuery) {
     noteRespond(message.id, {
       status: answer.status,
       shortItems: Array.isArray(answer.shortItems) ? answer.shortItems : [],
-      responseNote: '',
+      responseNote: answer.status === 'incomplete' ? String(message.responseNote || '') : '',
       responderName: state.packed?.user || '',
     }).then(
       value => ({ type: 'saved', value }),
@@ -709,6 +708,7 @@ async function runNoteCheck(rawQuery) {
   ])
   if (saved.type === 'dismiss' || session !== packedSession) return { ok: false, error: 'Cancelled' }
   packedWait = null
+  packedWaitMode = ''
   if (saved.type === 'error') {
     const msg = saved.error.message || 'บันทึกไม่สำเร็จ'
     await showPackedResult(msg, 'error')
@@ -1281,15 +1281,15 @@ function wireIpc() {
     return { ok: true }
   })
   ipcMain.handle('prompt:noteRespond', (_event, payload) => {
+    if (!packedWait || packedWaitMode !== 'noteCheck') return { ok: false }
     const resolve = packedWait
     packedWait = null
-    if (resolve) {
-      resolve({
-        type: 'noteRespond',
-        status: payload?.status === 'incomplete' ? 'incomplete' : 'complete',
-        shortItems: Array.isArray(payload?.shortItems) ? payload.shortItems : [],
-      })
-    }
+    packedWaitMode = ''
+    resolve({
+      type: 'noteRespond',
+      status: payload?.status === 'incomplete' ? 'incomplete' : 'complete',
+      shortItems: Array.isArray(payload?.shortItems) ? payload.shortItems : [],
+    })
     return { ok: true }
   })
   ipcMain.handle('prompt:login', (_event, input) => {

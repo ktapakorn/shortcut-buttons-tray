@@ -425,6 +425,20 @@ function noteResultText(status, msg) {
   return code ? `บันทึกแล้ว · ${code} · ${label}` : `บันทึกแล้ว · ${label}`
 }
 
+function noteConfirmDetail(message, maxShortLines = 3) {
+  const items = Array.isArray(message?.items) ? message.items : []
+  if (message?.status === 'incomplete') {
+    const shortLines = items
+      .filter(it => it.isShort)
+      .map(it => `${it.name} (มี ${it.availableQty ?? 0}/${it.qty}${it.unit ? ` ${it.unit}` : ''})`)
+    if (shortLines.length) {
+      if (shortLines.length <= maxShortLines) return shortLines.join('\n')
+      return [...shortLines.slice(0, maxShortLines), `และอีก ${shortLines.length - maxShortLines} รายการ`].join('\n')
+    }
+  }
+  return [message?.customer, message?.quotationId].map(part => String(part || '').trim()).filter(Boolean).join(' · ')
+}
+
 function validateAction(action) {
   if (!action || typeof action !== 'object') return 'Invalid action'
   if (typeof action.label !== 'string' || !action.label.trim()) return 'Label required'
@@ -846,6 +860,7 @@ module.exports = {
   normalizeNoteMessageCode,
   noteShortCode,
   noteResultText,
+  noteConfirmDetail,
   quotationPasteId,
   promptMeta,
   validateAction,

@@ -1,6 +1,6 @@
 {
   "name": "shortcut-buttons-tray",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Always-on-top Windows shortcut buttons that send keys to the focused app.",
   "main": "src/main/main.js",
