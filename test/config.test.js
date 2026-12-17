@@ -21,6 +21,7 @@ const {
   noteShortCode,
   noteResultText,
   noteConfirmDetail,
+  formatUpdateStatus,
   quotationPasteId,
   promptMeta,
   MAX_LABEL,
@@ -450,4 +451,49 @@ test('detects and normalizes 80mm note message codes without catching order numb
     }),
     'A (มี 1/4 ผืน)\nB (มี 0/2 ม้วน)\nC (มี 2/3 ใบ)\nและอีก 2 รายการ',
   )
+})
+
+test('formats updater status across all lifecycle states', () => {
+  assert.deepEqual(formatUpdateStatus({ status: 'idle' }, '0.3.2'), {
+    menuLabel: 'Check for updates…',
+    menuEnabled: true,
+    settingsText: '',
+    buttonLabel: 'Check for updates',
+    buttonDisabled: false,
+  })
+  assert.deepEqual(formatUpdateStatus({ status: 'checking' }, '0.3.2'), {
+    menuLabel: 'Checking for updates…',
+    menuEnabled: false,
+    settingsText: 'Checking for updates…',
+    buttonLabel: 'Checking…',
+    buttonDisabled: true,
+  })
+  assert.deepEqual(formatUpdateStatus({ status: 'downloading', version: '0.3.3', percent: 42.6 }, '0.3.2'), {
+    menuLabel: 'Downloading v0.3.3 (43%)…',
+    menuEnabled: false,
+    settingsText: 'Downloading v0.3.3 (43%)…',
+    buttonLabel: 'Downloading 43%…',
+    buttonDisabled: true,
+  })
+  assert.deepEqual(formatUpdateStatus({ status: 'downloaded', version: '0.3.3', percent: 100 }, '0.3.2'), {
+    menuLabel: 'Restart to install v0.3.3',
+    menuEnabled: true,
+    settingsText: 'Update v0.3.3 ready to install',
+    buttonLabel: 'Restart to install v0.3.3',
+    buttonDisabled: false,
+  })
+  assert.deepEqual(formatUpdateStatus({ status: 'upToDate' }, '0.3.2'), {
+    menuLabel: 'Check for updates…',
+    menuEnabled: true,
+    settingsText: 'Up to date (v0.3.2)',
+    buttonLabel: 'Check for updates',
+    buttonDisabled: false,
+  })
+  assert.deepEqual(formatUpdateStatus({ status: 'error', error: 'net::ERR_INTERNET_DISCONNECTED' }, '0.3.2'), {
+    menuLabel: 'Check for updates…',
+    menuEnabled: true,
+    settingsText: 'Update failed: net::ERR_INTERNET_DISCONNECTED',
+    buttonLabel: 'Retry update check',
+    buttonDisabled: false,
+  })
 })

@@ -62,6 +62,15 @@
         <button id="packed-login" type="button">Login</button>
       </div>
     </div>
+    <div class="card" id="app-card">
+      <div class="row" style="justify-content: space-between;">
+        <span><b>RCW Shortcut Buttons</b> <span id="app-version" class="seq"></span></span>
+        <button id="update-btn" type="button">Check for updates</button>
+      </div>
+      <div class="row" style="margin-bottom: 0;">
+        <span id="update-status" class="seq"></span>
+      </div>
+    </div>
     <p class="err" id="err"></p>
   </main>
   <script>
@@ -172,6 +181,16 @@
       const branchMissing = !packed.branch
       branchSelect.classList.toggle('need', branchMissing)
       document.getElementById('packed-branch-error').textContent = branchMissing ? 'ต้องเลือกสาขา' : ''
+      const version = state.appVersion || ''
+      document.getElementById('app-version').textContent = version ? `v${version}` : ''
+      const upd = state.update || {}
+      const updBtn = document.getElementById('update-btn')
+      updBtn.textContent = upd.buttonLabel || 'Check for updates'
+      updBtn.disabled = Boolean(upd.buttonDisabled)
+      const updStatus = document.getElementById('update-status')
+      updStatus.textContent = upd.settingsText || ''
+      updStatus.style.color = upd.status === 'error' ? '#b91c1c' : upd.status === 'downloaded' ? '#0f766e' : '#4b5563'
+      updStatus.style.fontWeight = upd.status === 'downloaded' || upd.status === 'error' ? '700' : '400'
       state.actions.forEach((action, index) => {
         const card = document.createElement('div')
         card.className = 'card'
@@ -369,6 +388,13 @@
     }
 
     document.getElementById('packed-login').onclick = () => loginPacked()
+    document.getElementById('update-btn').onclick = async () => {
+      if (state?.update?.status === 'downloaded') {
+        await window.shortcuts.installUpdate()
+        return
+      }
+      await window.shortcuts.checkForUpdates()
+    }
     document.getElementById('packed-branch').onchange = async event => {
       const select = event.target
       if (!select.value) {

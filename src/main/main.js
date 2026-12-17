@@ -28,6 +28,7 @@ const {
   normalizeNoteMessageCode,
   noteShortCode,
   noteConfirmDetail,
+  formatUpdateStatus,
   quotationPasteId,
   promptMeta,
   swapSlots,
@@ -932,8 +933,20 @@ function iconImage() {
   return nativeImage.createFromBitmap(buffer, { width, height })
 }
 
+function viewPayload() {
+  const appVersion = app.getVersion()
+  return {
+    ...viewState(state),
+    appVersion,
+    update: {
+      ...updateState,
+      ...formatUpdateStatus(updateState, appVersion),
+    },
+  }
+}
+
 function broadcast() {
-  const view = viewState(state)
+  const view = viewPayload()
   for (const win of [overlay, settingsWindow, promptWindow]) {
     if (win && !win.isDestroyed()) win.webContents.send('state', view)
   }
@@ -1135,55 +1148,146 @@ function setLayout(layout) {
 }
 
 let updateCheckFromMenu = false
+let updateState = { status: 'idle', version: '', percent: 0, error: '' }
+
+function setUpdateState(patch) {
+  updateState = { ...updateState, ...patch }
+  broadcast()
+}
+
+function installDownloadedUpdate() {
+  app.isQuitting = true
+  killHelper()
+  autoUpdater.quitAndInstall(false, true)
+}
+
+async function promptInstallDownloadedUpdate(version) {
+  const ver = String(version || updateState.version || '').trim()
+  const { response } = await dialog.showMessageBox({
+    type: 'info',
+    title: 'Update ready',
+    message: ver ? `RCW Shortcut Buttons v${ver} is ready to install.` : 'A new update is ready to install.',
+    detail: 'Restart now to apply the update. Your panel position and login are kept.',
+    buttons: ['Restart & Install', 'Later'],
+    defaultId: 0,
+    cancelId: 1,
+  })
+  if (response === 0) installDownloadedUpdate()
+}
 
 function setupUpdater() {
   if (!app.isPackaged) return
   autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.on('checking-for-update', () => {
+    setUpdateState({ status: 'checking', error: '' })
+  })
+  autoUpdater.on('update-available', info => {
+    const version = String(info?.version || '').trim()
+    setUpdateState({ status: 'downloading', version, percent: 0, error: '' })
+    if (!updateCheckFromMenu) return
+    updateCheckFromMenu = false
+    dialog.showMessageBox({
+      type: 'info',
+      title: 'Update available',
+      message: version
+        ? `Downloading v${version} in the background…`
+        : 'Downloading update in the background…',
+      detail: 'You will be prompted to restart once the download finishes.',
+    })
+  })
+  autoUpdater.on('download-progress', progress => {
+    const percent = Math.max(0, Math.min(100, Math.round(Number(progress?.percent) || 0)))
+    if (updateState.status === 'downloading' && updateState.percent === percent) return
+    setUpdateState({ status: 'downloading', percent, error: '' })
+  })
+  autoUpdater.on('update-downloaded', info => {
+    const version = String(info?.version || updateState.version || '').trim()
+    updateCheckFromMenu = false
+    setUpdateState({ status: 'downloaded', version, percent: 100, error: '' })
+    void promptInstallDownloadedUpdate(version)
+  })
   autoUpdater.on('update-not-available', () => {
+    setUpdateState({ status: 'upToDate', error: '' })
     if (!updateCheckFromMenu) return
     updateCheckFromMenu = false
     dialog.showMessageBox({
       type: 'info',
       title: 'RCW Shortcut Buttons',
-      message: `You're up to date (${app.getVersion()})`,
+      message: `You're up to date (v${app.getVersion()})`,
     })
   })
   autoUpdater.on('error', error => {
+    const message = String(error?.message || error || 'Unknown error')
+    setUpdateState({ status: 'error', error: message })
     if (!updateCheckFromMenu) return
     updateCheckFromMenu = false
     dialog.showMessageBox({
       type: 'error',
       title: 'Update check failed',
-      message: String(error.message || error),
+      message,
     })
   })
-  autoUpdater.checkForUpdatesAndNotify().catch(() => null)
+  autoUpdater.checkForUpdates().catch(() => null)
 }
 
-function checkForUpdatesFromMenu() {
+function checkForUpdatesFromMenu(showDialog = true) {
   if (!app.isPackaged) {
-    dialog.showMessageBox({
-      type: 'info',
-      title: 'RCW Shortcut Buttons',
-      message: 'Updates are only checked in the installed app.',
-    })
+    if (showDialog) {
+      dialog.showMessageBox({
+        type: 'info',
+        title: 'RCW Shortcut Buttons',
+        message: `Running development build (v${app.getVersion()}).`,
+        detail: 'Updates are only checked in the installed app.',
+      })
+    } else {
+      setUpdateState({ status: 'error', error: 'Installed app only' })
+    }
     return
   }
-  updateCheckFromMenu = true
-  autoUpdater.checkForUpdatesAndNotify().catch(error => {
-    updateCheckFromMenu = false
-    dialog.showMessageBox({
-      type: 'error',
-      title: 'Update check failed',
-      message: String(error.message || error),
-    })
+  if (updateState.status === 'downloaded') {
+    void promptInstallDownloadedUpdate(updateState.version)
+    return
+  }
+  if (updateState.status === 'checking' || updateState.status === 'downloading') {
+    if (showDialog) {
+      const formatted = formatUpdateStatus(updateState, app.getVersion())
+      dialog.showMessageBox({
+        type: 'info',
+        title: 'RCW Shortcut Buttons',
+        message: formatted.settingsText || 'Checking for updates…',
+      })
+    }
+    return
+  }
+  updateCheckFromMenu = Boolean(showDialog)
+  setUpdateState({ status: 'checking', error: '' })
+  autoUpdater.checkForUpdates().catch(error => {
+    const message = String(error?.message || error || 'Unknown error')
+    setUpdateState({ status: 'error', error: message })
+    if (updateCheckFromMenu) {
+      updateCheckFromMenu = false
+      dialog.showMessageBox({
+        type: 'error',
+        title: 'Update check failed',
+        message,
+      })
+    }
   })
 }
 
 function updateTray() {
   if (!tray) return
-  tray.setToolTip(lastError ? `Shortcut Buttons: ${lastError}` : 'RCW Shortcut Buttons')
+  const appVersion = app.getVersion()
+  const upd = formatUpdateStatus(updateState, appVersion)
+  const tooltip = lastError
+    ? `RCW Shortcut Buttons v${appVersion}: ${lastError}`
+    : updateState.status === 'downloading' || updateState.status === 'downloaded'
+      ? `RCW Shortcut Buttons v${appVersion} · ${upd.settingsText}`
+      : `RCW Shortcut Buttons v${appVersion}`
+  tray.setToolTip(tooltip)
   trayMenu = Menu.buildFromTemplate([
+    { label: `RCW Shortcut Buttons v${appVersion}`, enabled: false },
+    { type: 'separator' },
     {
       label: state.panel.visible ? 'Hide Buttons' : 'Show Buttons',
       click: () => setVisible(!state.panel.visible),
@@ -1217,7 +1321,14 @@ function updateTray() {
       ],
     },
     { label: 'Settings', click: showSettings },
-    { label: 'Check for updates…', click: () => checkForUpdatesFromMenu() },
+    {
+      label: upd.menuLabel,
+      enabled: upd.menuEnabled,
+      click: () => {
+        if (updateState.status === 'downloaded') installDownloadedUpdate()
+        else checkForUpdatesFromMenu(true)
+      },
+    },
     {
       label: 'Start with Windows',
       type: 'checkbox',
@@ -1237,7 +1348,15 @@ function updateTray() {
 }
 
 function wireIpc() {
-  ipcMain.handle('state:get', () => viewState(state))
+  ipcMain.handle('state:get', () => viewPayload())
+  ipcMain.handle('updater:check', () => {
+    checkForUpdatesFromMenu(false)
+    return { ok: true }
+  })
+  ipcMain.handle('updater:install', () => {
+    if (updateState.status === 'downloaded') installDownloadedUpdate()
+    return { ok: true }
+  })
   ipcMain.handle('actions:save', (_event, actions) => {
     const previous = state.actions
     state.actions = normalizeActions(actions)
@@ -1246,7 +1365,7 @@ function wireIpc() {
     if (resized) applyBounds()
     applyLock()
     broadcast()
-    return viewState(state)
+    return viewPayload()
   })
   ipcMain.handle('action:run', (_event, id) => runAction(id))
   ipcMain.handle('slots:swap', (_event, fromSlot, toSlot) => {
@@ -1256,11 +1375,11 @@ function wireIpc() {
     persist()
     if (resized) applyBounds()
     broadcast()
-    return viewState(state)
+    return viewPayload()
   })
   ipcMain.handle('panel:arrange', (_event, arranging) => {
     setArranging(arranging)
-    return viewState(state)
+    return viewPayload()
   })
   ipcMain.handle('prompt:submit', (_event, text) => {
     finishPrompt(typeof text === 'string' ? text : '')
@@ -1316,20 +1435,20 @@ function wireIpc() {
   })
   ipcMain.handle('panel:lock', (_event, locked) => {
     setLocked(locked)
-    return viewState(state)
+    return viewPayload()
   })
   ipcMain.handle('panel:visible', (_event, visible) => {
     setVisible(visible)
-    return viewState(state)
+    return viewPayload()
   })
   ipcMain.handle('panel:layout', (_event, layout) => {
     setLayout(layout)
-    return viewState(state)
+    return viewPayload()
   })
   ipcMain.handle('startup:set', async (_event, enabled) => {
     await setStartup(enabled)
     broadcast()
-    return viewState(state)
+    return viewPayload()
   })
 }
 

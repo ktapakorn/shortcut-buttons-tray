@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('shortcuts', {
   submitLogin: input => ipcRenderer.invoke('prompt:login', input),
   loginPacked: input => ipcRenderer.invoke('packed:login', input),
   setPackedBranch: branch => ipcRenderer.invoke('packed:branch', branch),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
   onState: callback => {
     const listener = (_event, payload) => callback(payload)
     ipcRenderer.on('state', listener)

@@ -439,6 +439,69 @@ function noteConfirmDetail(message, maxShortLines = 3) {
   return [message?.customer, message?.quotationId].map(part => String(part || '').trim()).filter(Boolean).join(' · ')
 }
 
+function formatUpdateStatus(info, currentVersion = '') {
+  const status = String(info?.status || 'idle')
+  const ver = String(info?.version || '').trim()
+  const pct = Math.max(0, Math.min(100, Math.round(Number(info?.percent) || 0)))
+  const err = String(info?.error || '').trim()
+  const cur = String(currentVersion || '').trim()
+
+  if (status === 'checking') {
+    return {
+      menuLabel: 'Checking for updates…',
+      menuEnabled: false,
+      settingsText: 'Checking for updates…',
+      buttonLabel: 'Checking…',
+      buttonDisabled: true,
+    }
+  }
+  if (status === 'downloading') {
+    const label = ver ? `Downloading v${ver} (${pct}%)…` : `Downloading update (${pct}%)…`
+    return {
+      menuLabel: label,
+      menuEnabled: false,
+      settingsText: label,
+      buttonLabel: `Downloading ${pct}%…`,
+      buttonDisabled: true,
+    }
+  }
+  if (status === 'downloaded') {
+    const label = ver ? `Restart to install v${ver}` : 'Restart to install update'
+    return {
+      menuLabel: label,
+      menuEnabled: true,
+      settingsText: ver ? `Update v${ver} ready to install` : 'Update ready to install',
+      buttonLabel: label,
+      buttonDisabled: false,
+    }
+  }
+  if (status === 'upToDate') {
+    return {
+      menuLabel: 'Check for updates…',
+      menuEnabled: true,
+      settingsText: cur ? `Up to date (v${cur})` : 'Up to date',
+      buttonLabel: 'Check for updates',
+      buttonDisabled: false,
+    }
+  }
+  if (status === 'error') {
+    return {
+      menuLabel: 'Check for updates…',
+      menuEnabled: true,
+      settingsText: err ? `Update failed: ${err}` : 'Update check failed',
+      buttonLabel: 'Retry update check',
+      buttonDisabled: false,
+    }
+  }
+  return {
+    menuLabel: 'Check for updates…',
+    menuEnabled: true,
+    settingsText: '',
+    buttonLabel: 'Check for updates',
+    buttonDisabled: false,
+  }
+}
+
 function validateAction(action) {
   if (!action || typeof action !== 'object') return 'Invalid action'
   if (typeof action.label !== 'string' || !action.label.trim()) return 'Label required'
@@ -861,6 +924,7 @@ module.exports = {
   noteShortCode,
   noteResultText,
   noteConfirmDetail,
+  formatUpdateStatus,
   quotationPasteId,
   promptMeta,
   validateAction,
